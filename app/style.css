@@ -69,6 +69,8 @@ body {
   transition: background-color .6s ease, color .6s ease;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
+button, .node, .chip, label { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+:root { --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px); }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface-2); }
@@ -140,10 +142,11 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .stop-ion rect { stroke: var(--map-ion); } .stop-ion text { fill: var(--map-ion); }
 .stop-go rect { stroke: #4a7729; } .stop-go text { fill: #4a7729; }
 .stop-grt rect { stroke: #d8731a; } .stop-grt text { fill: #d8731a; }
-.node circle { fill: var(--map-node); stroke: var(--map-node-edge); stroke-width: 2.5px; vector-effect: non-scaling-stroke; transition: fill .2s, stroke .2s; }
+.node .hit { fill: transparent; stroke: none; }
+.node .dot { fill: var(--map-node); stroke: var(--map-node-edge); stroke-width: 2.5px; vector-effect: non-scaling-stroke; transition: fill .2s, stroke .2s; }
 .node { cursor: pointer; outline: none; }
-.node:hover circle, .node:focus-visible circle { fill: var(--gold); }
-.node-closed circle { stroke: var(--bad); }
+.node:hover .dot, .node:focus-visible .dot { fill: var(--gold); }
+.node-closed .dot { stroke: var(--bad); }
 .node-closed { cursor: not-allowed; }
 .node-label { font-weight: 700; fill: var(--map-label); paint-order: stroke; stroke: var(--map-label-halo); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; vector-effect: non-scaling-stroke; transition: opacity .3s; }
 text.node-closed { fill: var(--bad); }
@@ -159,10 +162,10 @@ text.node-closed { fill: var(--bad); }
 .route-outdoor { stroke: var(--outdoor); stroke-dasharray: 10 7; stroke-linecap: butt; animation: march 1.2s linear infinite; }
 .route-leg.leg-focus { stroke-width: 11px; }
 @keyframes march { to { stroke-dashoffset: -17; } }
-.node.on-route circle { stroke: var(--route); fill: var(--map-node); }
-.node.is-start circle { fill: var(--good); stroke: #fff; }
-.node.is-end circle { fill: var(--bad); stroke: #fff; }
-.node.is-stop circle { fill: var(--route); stroke: #fff; }
+.node.on-route .dot { stroke: var(--route); fill: var(--map-node); }
+.node.is-start .dot { fill: var(--good); stroke: #fff; }
+.node.is-end .dot { fill: var(--bad); stroke: #fff; }
+.node.is-stop .dot { fill: var(--route); stroke: #fff; }
 .route-marker circle { fill: var(--ink); stroke: var(--map-ground); stroke-width: 2px; }
 .route-marker text { fill: var(--surface); font-size: 11px; font-weight: 700; }
 
@@ -338,13 +341,139 @@ body[data-weather="heat"] .topbar { border-bottom-color: #f08a24; }
 /* ------------------------------------------------------------------ legacy mode */
 body.legacy .wx-chip { display: none; }
 
-/* ------------------------------------------------------------------ small screens */
+/* ------------------------------------------------------------------ status pill ("Dynamic Island") */
+.island {
+  --isl-w: 240px;                   /* compact: content either side of the 126 px hardware island */
+  --isl-h: 37px;
+  position: fixed; z-index: 50; left: 50%; top: 11px;
+  transform: translateX(-50%);
+  width: var(--isl-w); min-height: var(--isl-h);
+  background: #000; color: #fff; border-radius: 20px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+  overflow: hidden;
+  transition: width .45s cubic-bezier(.2, 1.25, .35, 1), border-radius .45s cubic-bezier(.2, 1.25, .35, 1), box-shadow .3s;
+  font-size: 13px; line-height: 1.3;
+  color-scheme: dark;
+}
+.island-pill {
+  display: flex; align-items: center; width: 100%; height: var(--isl-h);
+  padding: 0 12px; border: 0; background: none; color: inherit; cursor: pointer;
+}
+.isl-lead, .isl-trail { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; font-weight: 700; }
+.isl-trail { justify-content: flex-end; }
+.isl-gap { width: 126px; flex: none; }                       /* where the camera island sits */
+.isl-accent { color: #f5c542; }
+.isl-ico { width: 16px; height: 16px; flex: none; }
+.isl-ok { color: #57d17a; }
+.isl-warn { color: #6db3ff; }
+.isl-dot { width: 8px; height: 8px; border-radius: 50%; background: #57d17a; display: inline-block; animation: isl-pulse 2s ease-in-out infinite; }
+@keyframes isl-pulse { 50% { opacity: .35; } }
+.island-body { max-height: 0; opacity: 0; padding: 0 22px; transition: max-height .45s cubic-bezier(.2, 1.1, .35, 1), opacity .25s, padding .45s; }
+.island.expanded { --isl-w: min(372px, calc(100vw - 16px)); border-radius: 44px; box-shadow: 0 14px 40px rgba(0, 0, 0, .4); }
+.island.expanded .island-body { max-height: 320px; opacity: 1; padding: 2px 22px 20px; }
+.isl-title { font-size: 19px; font-weight: 800; letter-spacing: -.2px; }
+.isl-sub { color: #a8afbd; margin-top: 2px; }
+.isl-row { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.isl-stat b { display: block; font-size: 17px; }
+.isl-stat span { color: #a8afbd; font-size: 11.5px; text-transform: uppercase; letter-spacing: .4px; }
+.isl-bar { height: 5px; border-radius: 3px; background: #2a2f3a; margin-top: 12px; overflow: hidden; display: flex; }
+.isl-bar i { display: block; height: 100%; }
+.isl-actions { display: flex; gap: 8px; margin-top: 14px; }
+.isl-btn { flex: 1; border: 0; border-radius: 999px; padding: 10px 12px; background: #2a2f3a; color: #fff; font-weight: 700; cursor: pointer; }
+.isl-btn.primary-isl { background: #f5c542; color: #111; }
+
+/* island mode (installed iPhone app): pinned over the hardware island.
+   iOS still draws the clock (left) and signal/battery (right) on top of the page, level with the island,
+   so the pill only grows to 192 px, the gap between them (x 100-292 on a 393 px iPhone 15 Pro), and the expanded card drops down below the
+   status bar instead of spreading over it, joined to the pill by a short neck. */
+html[data-island="island"] .island {
+  --isl-w: 192px; top: calc(var(--safe-top) - 48px);
+  background: transparent; box-shadow: none; overflow: visible; border-radius: 20px;
+}
+html[data-island="island"] .island-pill { background: #000; border-radius: 20px; padding: 0 6px; }
+html[data-island="island"] .island.expanded { --isl-w: 192px; border-radius: 20px; box-shadow: none; }
+html[data-island="island"] .island-body {
+  position: absolute; top: calc(var(--isl-h) + 6px); left: 50%;
+  width: min(372px, calc(100vw - 16px)); max-height: none;
+  background: #000; border-radius: 30px; padding: 18px 22px 20px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .4);
+  transform: translateX(-50%) scale(.5, .15); transform-origin: 50% 0; opacity: 0; visibility: hidden;
+  transition: transform .45s cubic-bezier(.2, 1.15, .35, 1), opacity .2s, visibility 0s .45s;
+}
+html[data-island="island"] .island-body::before {           /* neck joining the card to the pill */
+  content: ""; position: absolute; left: 50%; top: -10px; width: 96px; height: 14px; transform: translateX(-50%); background: #000;
+}
+html[data-island="island"] .island.expanded .island-body {
+  max-height: none; padding: 18px 22px 20px; transform: translateX(-50%) scale(1); opacity: 1; visibility: visible;
+  transition: transform .45s cubic-bezier(.2, 1.15, .35, 1), opacity .2s, visibility 0s;
+}
+/* the strip behind the status bar stays dark, so iOS's white clock and battery icons are readable */
+html[data-standalone] .topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--safe-top); background: #0b0e14; pointer-events: none;
+}
+/* float mode (phone browser): a pill at the top of the map with no camera gap */
+html[data-island="float"] .island { --isl-w: auto; top: calc(var(--topbar-h, 52px) + 10px); }
+html[data-island="float"] .isl-gap { width: 14px; }
+html[data-island="float"] .island:not(.expanded) :is(.isl-lead, .isl-trail) { flex: none; }   /* no camera to leave room for */
+html[data-island="float"] .island.expanded { --isl-w: min(372px, calc(100vw - 16px)); }
+html[data-island="float"] .island:not(.expanded) .island-pill { padding: 0 14px; }
+html[data-island="off"] .island { display: none; }
+@media (prefers-reduced-motion: reduce) { .island, .island-body { transition: none; } .isl-dot { animation: none; } }
+
+/* ------------------------------------------------------------------ cutouts in landscape (notch or island on the side) */
+.topbar { padding-left: max(16px, var(--safe-left)); padding-right: max(16px, var(--safe-right)); padding-top: max(10px, var(--safe-top)); }
+.legend { left: max(12px, var(--safe-left)); }
+.map-controls { right: 12px; }
+.panel { padding-right: max(18px, var(--safe-right)); padding-bottom: max(24px, var(--safe-bottom)); }
+html[data-standalone] .topbar::before { height: var(--safe-top); }
+
+/* ------------------------------------------------------------------ bottom sheet grab handle (phones only) */
+.sheet-grab { display: none; }
+
+/* ------------------------------------------------------------------ phones and small tablets */
 @media (max-width: 820px) {
-  #app { grid-template-columns: 1fr; grid-template-rows: 52vh auto; overflow-y: auto; }
-  .panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  html, body { overscroll-behavior: none; }
+  body { height: 100dvh; overflow: hidden; }
+  .topbar { padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
   .brand-name { font-size: 15px; }
-  .topbar { padding: 8px 12px; }
   .topbar-actions { gap: 8px; }
   #wx-label { display: none; }
-  .legend { bottom: 18px; font-size: 11px; gap: 4px 10px; }
+  .switch-label { font-size: 13px; }
+  .popover { right: 8px; left: 8px; width: auto; top: calc(100% + 6px); }
+
+  #app { display: block; position: relative; flex: 1; min-height: 0; }
+  .map-wrap { position: absolute; inset: 0; }
+  .legend { display: none; }
+  .attribution { top: auto; right: auto; left: calc(8px + var(--safe-left)); bottom: calc(var(--sheet-h, 190px) + 4px); transition: bottom .3s ease; }
+  .map-controls { top: auto; right: calc(10px + var(--safe-right)); bottom: calc(var(--sheet-h, 190px) + 12px); transition: bottom .3s ease; }
+  .map-controls button { width: 44px; height: 44px; }
+
+  /* the panel becomes a sheet that slides up over the map */
+  .panel {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+    height: var(--sheet-h, 190px);
+    padding: 0 calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
+    border: 0; border-radius: 18px 18px 0 0;
+    box-shadow: 0 -6px 24px rgba(16, 24, 40, .16);
+    overflow-y: auto; overscroll-behavior: contain;
+    transition: height .32s cubic-bezier(.2, .9, .3, 1), background-color .6s ease;
+  }
+  .panel.dragging { transition: none; }
+  .sheet-grab {
+    display: flex; justify-content: center; align-items: center;
+    position: sticky; top: 0; z-index: 3; width: calc(100% + 32px); margin: 0 -16px; height: 32px;
+    border: 0; background: var(--surface); cursor: grab; touch-action: none;
+  }
+  .sheet-grab span { width: 40px; height: 5px; border-radius: 3px; background: var(--line); }
+  .tabs { top: 32px; margin: 0 -16px 12px; padding: 0 16px; touch-action: none; }
+  .tabs button { padding: 10px 6px 12px; }
+
+  /* comfortable touch targets; 16 px text stops iOS zooming in on focus */
+  .input-wrap input { font-size: 17px; padding: 12px 12px 12px 4px; }
+  textarea, select, .popover select { font-size: 16px; }
+  .primary, .ghost { min-height: 46px; }
+  .segmented span { padding: 10px 6px; }
+  .chip { min-width: 46px; min-height: 38px; }
+  .icon-btn { width: 40px; height: 40px; top: 54px; }
+  .hint { display: none; }
 }

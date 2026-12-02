@@ -5,6 +5,8 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:ui": "node test/ui.e2e.js",
+    "test:phone": "node test/phone.e2e.js",
+    "icons": "node tools/make-icons.js",
     "build:map": "node tools/campus-map/build.js"
   },
   "devDependencies": {

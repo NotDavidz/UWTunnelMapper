@@ -2,12 +2,33 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>UW Tunnel Mapper</title>
   <meta name="description" content="Find indoor routes through the University of Waterloo tunnel and bridge system, adjusted for the weather.">
+  <!-- installable app (Add to Home Screen) -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="UW Tunnels">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141925" media="(prefers-color-scheme: dark)">
+  <meta name="format-detection" content="telephone=no">
   <link rel="stylesheet" href="app/style.css">
 </head>
 <body data-weather="clear" data-time="day">
+  <!-- Live-Activity-style status pill. In the installed iPhone app it wraps around the Dynamic Island. -->
+  <div id="island" class="island" data-kind="idle" hidden>
+    <button type="button" class="island-pill" id="island-pill" aria-expanded="false" aria-controls="island-body">
+      <span class="isl-lead" id="isl-lead"></span>
+      <span class="isl-gap" aria-hidden="true"></span>
+      <span class="isl-trail" id="isl-trail"></span>
+    </button>
+    <div class="island-body" id="island-body" role="status" aria-live="polite"></div>
+  </div>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
@@ -72,7 +93,8 @@
       <p class="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
     </section>
 
-    <aside class="panel">
+    <aside class="panel" id="panel" data-sheet="peek">
+      <button type="button" class="sheet-grab" id="sheet-grab" aria-label="Expand panel"><span></span></button>
       <div class="tabs" role="tablist">
         <button type="button" role="tab" id="tab-btn-route" aria-selected="true" aria-controls="tab-route">Directions</button>
         <button type="button" role="tab" id="tab-btn-schedule" aria-selected="false" aria-controls="tab-schedule">My classes</button>
@@ -140,6 +162,7 @@
   <script src="app/schedule.js"></script>
   <script src="app/sample-schedule.js"></script>
   <script src="app/map.js"></script>
+  <script src="app/island.js"></script>
   <script src="app/app.js"></script>
 </body>
 </html>

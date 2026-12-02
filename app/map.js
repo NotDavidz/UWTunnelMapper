@@ -70,7 +70,8 @@
       const [x, y] = data.codes[c].c, closed = graph.closed(c);
       const g = el("g", { class: "node" + (closed ? " node-closed" : ""), "data-code": c, transform: `translate(${x},${y})`,
         tabindex: closed ? -1 : 0, role: "button", "aria-label": `${c}, ${data.codes[c].name || ""}${closed ? " (closed)" : ""}` }, lyr.nodes);
-      el("circle", { r: 7 }, g);
+      el("circle", { r: 16, class: "hit" }, g);            // invisible, finger-sized tap target
+      el("circle", { r: 7, class: "dot" }, g);
       el("title", {}, g, `${c} · ${data.codes[c].name || ""}${closed ? " · closed" : ""}`);
       if (!closed) {
         g.addEventListener("click", ev => { ev.stopPropagation(); onPick(c); });
@@ -116,7 +117,11 @@
       if (Math.abs(u - lastU) / (lastU || 1) < 0.01) return;
       lastU = u;
       svg.style.setProperty("--u", u);
-      for (const c of codes) nodeEls[c].querySelector("circle").setAttribute("r", (graph.closed(c) ? 5 : 7) * u);
+      const coarse = matchMedia("(pointer: coarse)").matches;
+      for (const c of codes) {
+        nodeEls[c].querySelector(".dot").setAttribute("r", (graph.closed(c) ? 5 : coarse ? 8 : 7) * u);
+        nodeEls[c].querySelector(".hit").setAttribute("r", (coarse ? 22 : 11) * u);
+      }
       for (const s of lyr.stops.children) s.setAttribute("transform", s.getAttribute("transform").replace(/ scale\([^)]*\)/, "") + ` scale(${u})`);
       for (const m of lyr.route.querySelectorAll(".route-marker")) m.setAttribute("transform", m.getAttribute("transform").replace(/ scale\([^)]*\)/, "") + ` scale(${u})`);
       placeLabels(u);
@@ -132,13 +137,24 @@
       const p = pt.matrixTransform(svg.getScreenCTM().inverse());
       return [p.x, p.y];
     }
+    // screen pixels covered by other UI (a phone's bottom sheet, the status pill): fit content into the rest
+    let insets = { top: 0, bottom: 0 };
     function fit(bounds, animate = true) {
-      const b = bounds || home, pad = bounds ? 60 : 0, padBottom = bounds ? 110 : 0;   // room for the legend
+      const b = bounds || home, pad = bounds ? 60 : 0;
+      const padBottom = bounds && !insets.bottom ? 110 : pad;                       // room for the desktop legend
       const target = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + pad + padBottom };
-      const r = svg.getBoundingClientRect(), aspect = r.width && r.height ? r.width / r.height : 1;
+      const r = svg.getBoundingClientRect();
+      const visH = Math.max(80, r.height - insets.top - insets.bottom);
+      const aspect = r.width && visH ? r.width / visH : 1;
       if (target.w / target.h < aspect) { const nw = target.h * aspect; target.x -= (nw - target.w) / 2; target.w = nw; }
       else { const nh = target.w / aspect; target.y -= (nh - target.h) / 2; target.h = nh; }
       if (target.w < 420) { const s = 420 / target.w; target.x -= (target.w * s - target.w) / 2; target.y -= (target.h * s - target.h) / 2; target.w *= s; target.h *= s; }
+      // grow the view so the fitted area lands in the visible band between the insets
+      if (r.height && (insets.top || insets.bottom)) {
+        const k = target.h / visH;                                                   // world units per pixel
+        target.y -= insets.top * k;
+        target.h = r.height * k;
+      }
       const reduce = !animate || matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reduce) { view = target; apply(); return; }
       const from = { ...view }, t0 = performance.now(), dur = 350;
@@ -246,6 +262,8 @@
     return {
       showRoutes, clearRoute,
       fit: () => fit(null),
+      setInsets: next => { insets = { ...insets, ...next }; },
+      refit: () => { const r = lyr.route.querySelectorAll(".route-leg"); if (!r.length) fit(null); },
       zoomIn: () => zoomAt(1 / 1.4, view.x + view.w / 2, view.y + view.h / 2),
       zoomOut: () => zoomAt(1.4, view.x + view.w / 2, view.y + view.h / 2),
       focus: code => { const [x, y] = data.codes[code].c; fit({ x: x - 60, y: y - 60, w: 120, h: 120 }); },
