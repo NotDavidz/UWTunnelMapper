@@ -1,6 +1,6 @@
 # Campus map (real geography)
 
-Builds a map of the UW tunnel and bridge system on the real campus layout, plus tests for the app's pathfinding. Nothing in here changes the site yet.
+Builds the map data the app uses (`app/campus-data.js`) from OpenStreetMap, plus a standalone map page and tests for the legacy app's pathfinding.
 
 ![Campus map](campus-map.png)
 
@@ -9,7 +9,7 @@ Open `campus-map.html` in a browser to see the map. Add `?route=EXP,LHI,PAC,SLC`
 ## What's on the map
 
 - **Buildings:** the 38 buildings in `script.js`, drawn as their real outlines. Bridge strips attached to the outlines are removed.
-- **Tunnels and outdoor links:** the same connections, closures and outdoor links as `script.js`.
+- **Tunnels and outdoor links:** the connections, closures and outdoor links in `app/network.js`. Outdoor links follow the real footpaths between building entrances (see below).
 - **Main roads:** Ring Road, University Ave W, Columbia St W and Phillip St.
 - **Main paths:** the footpaths that the most shortest walking routes between buildings use.
 - **Transit:** the ION line and University of Waterloo station, the combined GO + GRT University of Waterloo Station, and the GRT stops on Ring Rd, University Ave and Columbia.
@@ -19,14 +19,15 @@ Open `campus-map.html` in a browser to see the map. Add `?route=EXP,LHI,PAC,SLC`
 ```sh
 npm install           # clipper-lib (outline clean-up) and d3 (UI test)
 ./fetch-osm.sh        # downloads data/campus.osm from api.openstreetmap.org
-node build.js         # writes data/campus-map.json, campus-map.html, and campus-map.png if Playwright is installed
+node build.js         # writes data/campus-map.json, ../../app/campus-data.js, campus-map.html, and campus-map.png if Playwright is installed
 ```
 
 Pipeline:
 1. `src/osm2json.js` converts the raw OpenStreetMap XML.
 2. `src/extract.js` matches the app's building codes.
 3. `src/realdata.js` produces the roads, main paths, transit stops, tunnels and cleaned outlines.
-4. `map-template.html` draws the map.
+4. `src/outdoor.js` routes outdoor walks along the footpath network (footways, sidewalks, crossings, steps, campus service roads). Each walk goes from a building's centre to its best mapped entrance, along the footpaths, then into the other building. Every building gets walks to its four nearest neighbours, plus the four outdoor links from the original map. Walks that pass through a third building's entrance are dropped, because routing combines the two shorter walks itself.
+5. `map-template.html` draws the standalone map, and `build.js` copies the data into `app/campus-data.js` for the app.
 
 Building-code notes:
 - **E7** is "Pearl Sullivan Engineering Building" in OpenStreetMap, and **DP** is tagged `LIB`.
@@ -40,11 +41,11 @@ Open questions:
 ## Tests
 
 ```sh
-node test/pathtest.js ../../script.js data/campus-map.json   # every building pair, compared with real distances
-node test/uitest.js ../..                                     # drives index.html in Chromium (needs Playwright)
+node test/pathtest.js ../../legacy/script.js data/campus-map.json   # every building pair, compared with real distances
+node test/uitest.js ../../legacy                                     # drives legacy/index.html in Chromium (needs Playwright)
 ```
 
-Results with the current `script.js`:
+These test the original app, now in `legacy/`. The new app has its own tests in `../../test`. Results with `legacy/script.js`:
 
 - Every open building can reach every other one. The only unreachable pairs involve M4 or RES, which are closed.
 - 692 of 1,406 trips have to go outside, because the campus only joins up through the four outdoor links.

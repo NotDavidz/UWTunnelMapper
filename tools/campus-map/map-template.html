@@ -106,8 +106,13 @@ const onRoute = new Set(ROUTE.slice(1).map((c, i) => [ROUTE[i], c].sort().join("
 const dimmed = ROUTE.length ? 0.25 : 0.9;
 for (const t of D.tunnels) { const a = P(D.codes[t.a].c), b = P(D.codes[t.b].c), act = onRoute.has([t.a,t.b].sort().join("|"));
   el("line", {x1:a[0], y1:a[1], x2:b[0], y2:b[1], stroke: act ? "#ca9e25" : t.closed ? "var(--closed)" : "var(--tunnel)", "stroke-width": act ? 10 : 6, "stroke-linecap":"round", opacity: act ? 1 : dimmed}, g); }
-for (const [u, v] of OUTSIDE) { if (!D.codes[u] || !D.codes[v]) continue; const a = P(D.codes[u].c), b = P(D.codes[v].c), act = onRoute.has([u,v].sort().join("|"));
-  el("line", {x1:a[0], y1:a[1], x2:b[0], y2:b[1], stroke: act ? "#007bff" : "var(--tunnel)", "stroke-width": act ? 8 : 4, "stroke-dasharray": act ? "10 6" : "6 6", opacity: act ? 1 : dimmed}, g); }
+// outdoor links follow the real footpaths (D.outdoor, from src/outdoor.js); a straight line only if no route was found
+for (const [u, v] of OUTSIDE) { if (!D.codes[u] || !D.codes[v]) continue; const act = onRoute.has([u,v].sort().join("|"));
+  const link = (D.outdoor || []).find(e => [e.a, e.b].sort().join("|") === [u, v].sort().join("|"));
+  el("path", {d: pathD(link ? link.pts : [D.codes[u].c, D.codes[v].c]), fill:"none", stroke: act ? "#007bff" : "var(--tunnel)", "stroke-width": act ? 8 : 4, "stroke-dasharray": act ? "10 6" : "6 6", "stroke-linejoin":"round", opacity: act ? 1 : dimmed}, g); }
+// other outdoor walks only appear when they are part of the highlighted route
+for (const e of D.outdoor || []) { if (e.curated || !onRoute.has([e.a, e.b].sort().join("|"))) continue;
+  el("path", {d: pathD(e.pts), fill:"none", stroke:"#007bff", "stroke-width":8, "stroke-dasharray":"10 6", "stroke-linejoin":"round"}, g); }
 
 // label placement helper: avoid other labels, nodes and stop markers
 const placed = [], obstacles = [];

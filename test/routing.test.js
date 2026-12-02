@@ -1,0 +1,118 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { data, net, R, graph } = require("./helpers.js");
+
+const clearDay = { weather: "clear", time: "day" };
+const route = (a, b, mode = "weather", c = clearDay) => R.route(graph, a, b, R.costModel(mode, c));
+const open = graph.codes.filter(c => !graph.closed(c));
+
+test("graph has every building in the network and the curated outdoor links", () => {
+  assert.equal(graph.codes.length, net.CODES.length);
+  for (const [a, b] of net.OUTSIDE_LINKS) {
+    assert.ok(graph.edges.some(e => e.kind === "outdoor" && e.curated && net.key(e.a, e.b) === net.key(a, b)), `${a}-${b}`);
+  }
+});
+
+test("every open building reaches every other open building", () => {
+  for (const a of open) for (const b of open) {
+    if (a !== b) assert.ok(route(a, b), `${a} → ${b}`);
+  }
+});
+
+test("closed buildings and closed tunnels are never used", () => {
+  assert.equal(route("MC", "M4"), null);
+  assert.equal(route("RES", "DWE"), null);
+  for (const a of open) for (const b of open) {
+    const r = a !== b && route(a, b, "shortest");
+    if (!r) continue;
+    assert.ok(!r.path.some(c => graph.closed(c)), `${a} → ${b} passes a closed building`);
+    for (const l of r.legs) assert.ok(!(l.kind === "tunnel" && net.isTunnelClosed(l.from, l.to)), `${a} → ${b} uses closed ${l.from}-${l.to}`);
+  }
+});
+
+test("route legs join up and their lengths add to the total", () => {
+  const r = route("EXP", "HH");
+  assert.equal(r.path[0], "EXP");
+  assert.equal(r.path.at(-1), "HH");
+  r.legs.forEach((l, i) => {
+    assert.equal(l.from, r.path[i]);
+    assert.equal(l.to, r.path[i + 1]);
+    const [x0, y0] = data.codes[l.from].c, [x1, y1] = l.pts[0];
+    assert.ok(Math.hypot(x1 - x0, y1 - y0) < 1, "leg geometry starts at its building");
+  });
+  assert.equal(r.distance, r.legs.reduce((s, l) => s + l.len, 0));
+});
+
+test("Dijkstra finds the true minimum: no single edge can shorten any shortest route", () => {
+  const model = R.costModel("shortest");
+  for (const a of open) {
+    const { dist } = R.dijkstra(graph, a, model);
+    for (const e of graph.edges) {
+      if (e.closed || graph.closed(e.a) || graph.closed(e.b)) continue;
+      const w = R.weightOf(e, model);
+      if (dist[e.a] !== undefined) assert.ok(dist[e.b] <= dist[e.a] + w + 1e-6, `${a}: ${e.a}-${e.b}`);
+      if (dist[e.b] !== undefined) assert.ok(dist[e.a] <= dist[e.b] + w + 1e-6, `${a}: ${e.b}-${e.a}`);
+    }
+  }
+});
+
+test("bad weather moves routes indoors (QNC → ESC)", () => {
+  const sunny = route("QNC", "ESC");
+  const snowy = route("QNC", "ESC", "weather", { weather: "snow", time: "night" });
+  assert.ok(sunny.outdoorDistance > 0, "takes the outdoor shortcut when it is clear");
+  assert.equal(snowy.outdoorDistance, 0, "stays inside in snow");
+  assert.deepEqual(snowy.path, ["QNC", "B2", "B1", "ESC"]);
+  assert.ok(snowy.distance > sunny.distance);
+});
+
+test("outdoor distance never increases as the weather gets worse", () => {
+  const order = ["clear", "cloudy", "heat", "rain", "snow", "thunderstorm"];
+  for (const a of open) for (const b of open) {
+    if (a === b) continue;
+    let prev = Infinity;
+    for (const w of order) {
+      const r = route(a, b, "weather", { weather: w, time: "day" });
+      assert.ok(r.outdoorDistance <= prev + 1e-9, `${a} → ${b} goes outside more in ${w}`);
+      prev = r.outdoorDistance;
+    }
+  }
+});
+
+test("modes bracket each other: shortest ≤ weather-aware distance, stay-inside has the least outdoors", () => {
+  const storm = { weather: "thunderstorm", time: "night" };
+  for (const a of open) for (const b of open) {
+    if (a === b) continue;
+    const s = route(a, b, "shortest"), w = route(a, b, "weather", storm), i = route(a, b, "indoor");
+    assert.ok(s.distance <= w.distance, `${a} → ${b}`);
+    assert.ok(i.outdoorDistance <= w.outdoorDistance + 1e-9, `${a} → ${b}`);
+    assert.ok(i.outdoorDistance <= s.outdoorDistance + 1e-9, `${a} → ${b}`);
+  }
+});
+
+test("stay-inside matches the original app: indoor-connected pairs never go outside", () => {
+  // the main cluster is fully joined by tunnels
+  for (const [a, b] of [["MC", "E5"], ["SLC", "DC"], ["QNC", "ESC"], ["EXP", "BMH"], ["EIT", "CPH"]]) {
+    assert.equal(route(a, b, "indoor").outdoorDistance, 0, `${a} → ${b}`);
+  }
+});
+
+test("spanning tree connects every building with n - 1 walks and no more than the walks between them", () => {
+  const codes = ["MC", "E7", "STC", "HH", "DC"];
+  const model = R.costModel("weather", clearDay);
+  const t = R.spanningTree(graph, codes, model);
+  assert.equal(t.edges.length, codes.length - 1);
+  assert.deepEqual(t.unreachable, []);
+  // every building is in the tree
+  const touched = new Set(t.edges.flatMap(e => [e.start, e.end]));
+  for (const c of codes) assert.ok(touched.has(c), c);
+  // MST total cost ≤ visiting them in the listed order
+  const tree = t.edges.reduce((s, e) => s + e.cost, 0);
+  const chain = codes.slice(1).reduce((s, c, i) => s + R.route(graph, codes[i], c, model).cost, 0);
+  assert.ok(tree <= chain);
+});
+
+test("spanning tree skips closed and unknown buildings", () => {
+  const t = R.spanningTree(graph, ["MC", "M4", "DC"], R.costModel("shortest"));
+  assert.deepEqual(t.codes, ["MC", "DC"]);
+  assert.equal(t.edges.length, 1);
+});

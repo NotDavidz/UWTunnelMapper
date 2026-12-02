@@ -1,14 +1,14 @@
-// Drive the real app (index.html) in Chromium and check pathfinding behaviour end to end.
-// Usage: node test/uitest.js <repo dir>   (needs Playwright)
+// Drive the legacy app (legacy/index.html) in Chromium and check pathfinding behaviour end to end.
+// Usage: node test/uitest.js <legacy dir>   (needs Playwright)
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
-const repo = path.resolve(process.argv[2] || '../..');
+const repo = path.resolve(process.argv[2] || path.join(__dirname, '..', '..', '..', 'legacy'));
 // serve d3 locally if installed (npm install), otherwise the page loads it from its CDN
 let d3src = null; try { d3src = fs.readFileSync(path.join(__dirname, '..', 'node_modules', 'd3', 'dist', 'd3.min.js'), 'utf8'); } catch {}
 const results = [];
 const check = (name, ok, detail = "") => results.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch().catch(() => chromium.launch({ channel: 'msedge' })).catch(() => chromium.launch({ channel: 'chrome' }));
   const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
   if (d3src) await p.route('**/d3.v7.min.js', r => r.fulfill({ body: d3src, contentType: 'application/javascript' }));
   let consoleLines = 0; p.on('console', () => consoleLines++);

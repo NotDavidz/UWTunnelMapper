@@ -1,5 +1,5 @@
-// Test the app's real pathfinding (script.js, unmodified) against real walking distances from OpenStreetMap.
-// Usage: node test/pathtest.js <repo>/script.js data/campus-map.json
+// Test the legacy app's pathfinding (legacy/script.js, unmodified) against real walking distances from OpenStreetMap.
+// Usage: node test/pathtest.js <repo>/legacy/script.js data/campus-map.json
 const fs = require('fs'), vm = require('vm');
 const [,, scriptPath, mapPath] = process.argv;
 const R = JSON.parse(fs.readFileSync(mapPath, 'utf8'));

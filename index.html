@@ -1,63 +1,145 @@
 <!DOCTYPE html>
-
-<html lang="en" dir="ltr">
+<html lang="en">
 <head>
-    <script src="https://d3js.org/d3.v7.min.js"></script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UW Tunnel Map</title>
-    <link rel="stylesheet" href="style.css">
-
-    
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UW Tunnel Mapper</title>
+  <meta name="description" content="Find indoor routes through the University of Waterloo tunnel and bridge system, adjusted for the weather.">
+  <link rel="stylesheet" href="app/style.css">
 </head>
-<body>
-
-    <!-- Display Map --> 
-    <div id="map-container">
-        <svg id="subway-map"></svg>
+<body data-weather="clear" data-time="day">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">UW Tunnel Mapper</span>
     </div>
-    
-    <script src="script.js"></script>
-   
-    <!-- Input Box --> 
-    <div id="field_prompt_parent">
-        <!-- Main Text --> 
-        <p id="main_subtext">System Pathfinder</p>
-        <p id="prompt"> Start: </p>
-        <p id="prompt"> Destination: </p>
-        <input id = "start_txtfield" onchange="updateFieldColor()" placeholder = "..."> </input>
-        <input id = "end_txtfield" onchange="updateFieldColor()" placeholder = "..."> </input>
-        
-        <!-- Buttons -->
-        <div class="button-row">
-        <button disabled="true" id="calculate" onclick="calculatePath()">
-            <span>Find Path</span>
-        </button>
-        
-        <button id="clear_btn" onclick="clearMap()" title="Clear Map">
-            &#10006; 
-        </button>
-        </div>
-        
-   
-        <button id="outside_btn" onclick="toggleOutside()">
-        Use Outside Paths: Off
-        </button>
-
-        <!-- Icon for Input-->
-        <div id="prompt_icons">
-            <p id="start_prompt_icon"></p>
-            <p id="end_prompt_icon"></p>
-        </div>
-
-        <!-- Warning Field --> 
-        <div id="result_parent">
-            <p id="output"></p>
-        </div>
+    <div class="topbar-actions">
+      <button type="button" id="wx-chip" class="wx-chip" aria-haspopup="true" aria-expanded="false" aria-controls="wx-popover">
+        <span id="wx-icon" aria-hidden="true">☀️</span>
+        <span id="wx-label">Clear</span>
+        <span id="wx-temp" class="wx-temp"></span>
+      </button>
+      <label class="switch" title="Show the original schematic map and search">
+        <input type="checkbox" id="legacy-toggle">
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Legacy map</span>
+      </label>
     </div>
+    <div id="wx-popover" class="popover" hidden>
+      <p class="popover-title">Conditions</p>
+      <label>Weather
+        <select id="wx-weather">
+          <option value="auto">Live (Open-Meteo)</option>
+          <option value="clear">Clear</option>
+          <option value="cloudy">Cloudy</option>
+          <option value="rain">Rain</option>
+          <option value="snow">Snow</option>
+          <option value="thunderstorm">Thunderstorm</option>
+          <option value="heat">Extreme heat</option>
+          <option value="cold">Extreme cold</option>
+        </select>
+      </label>
+      <label>Time of day
+        <select id="wx-time">
+          <option value="auto">Live</option>
+          <option value="day">Day</option>
+          <option value="night">Night</option>
+        </select>
+      </label>
+      <p id="wx-explain" class="muted small"></p>
+    </div>
+  </header>
 
-    
+  <main id="app">
+    <section class="map-wrap" aria-label="Campus map">
+      <svg id="map" role="img" aria-label="Map of the University of Waterloo tunnel and bridge system"></svg>
+      <div class="wx-fx" aria-hidden="true">
+        <div class="fx fx-a"></div>
+        <div class="fx fx-b"></div>
+        <div class="fx-flash"></div>
+      </div>
+      <div class="map-controls">
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="zoom-fit" aria-label="Show whole campus">⤢</button>
+      </div>
+      <div class="legend" aria-label="Legend">
+        <span><i class="lg lg-tunnel"></i>Tunnel / bridge</span>
+        <span><i class="lg lg-outdoor"></i>Outdoors</span>
+        <span><i class="lg lg-closed"></i>Closed</span>
+        <span><i class="lg lg-ion"></i>ION</span>
+      </div>
+      <p class="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
+    </section>
 
+    <aside class="panel">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-btn-route" aria-selected="true" aria-controls="tab-route">Directions</button>
+        <button type="button" role="tab" id="tab-btn-schedule" aria-selected="false" aria-controls="tab-schedule">My classes</button>
+      </div>
 
+      <section id="tab-route" role="tabpanel" aria-labelledby="tab-btn-route">
+        <form id="route-form" autocomplete="off" novalidate>
+          <div class="field-pair">
+            <div class="field">
+              <label for="start">From</label>
+              <div class="input-wrap">
+                <span class="dot dot-start" aria-hidden="true"></span>
+                <input id="start" name="start" list="building-list" placeholder="Building code, e.g. MC" spellcheck="false" autocapitalize="characters">
+              </div>
+              <p class="field-msg" id="start-msg" aria-live="polite"></p>
+            </div>
+            <button type="button" id="swap" class="icon-btn" aria-label="Swap start and destination" title="Swap">⇅</button>
+            <div class="field">
+              <label for="end">To</label>
+              <div class="input-wrap">
+                <span class="dot dot-end" aria-hidden="true"></span>
+                <input id="end" name="end" list="building-list" placeholder="Building code, e.g. DC" spellcheck="false" autocapitalize="characters">
+              </div>
+              <p class="field-msg" id="end-msg" aria-live="polite"></p>
+            </div>
+          </div>
+          <fieldset class="segmented" id="mode">
+            <legend>Route preference</legend>
+            <label><input type="radio" name="mode" value="weather" checked><span>Weather-aware</span></label>
+            <label><input type="radio" name="mode" value="indoor"><span>Stay inside</span></label>
+            <label><input type="radio" name="mode" value="shortest"><span>Shortest</span></label>
+          </fieldset>
+          <div class="form-actions">
+            <button type="submit" id="find" class="primary" disabled>Find route</button>
+            <button type="button" id="clear" class="ghost">Clear</button>
+          </div>
+          <p class="hint muted small">Tip: click buildings on the map to fill these in.</p>
+        </form>
+        <div id="route-result" aria-live="polite"></div>
+      </section>
+
+      <section id="tab-schedule" role="tabpanel" aria-labelledby="tab-btn-schedule" hidden>
+        <div id="schedule-input">
+          <p class="small">In Quest, open <b>Class Schedule</b>, select the whole page (<kbd>Ctrl</kbd>+<kbd>A</kbd>), copy, and paste it here. A calendar file (.ics) works too.</p>
+          <textarea id="schedule-text" rows="6" placeholder="Paste your Quest schedule here" spellcheck="false"></textarea>
+          <div class="form-actions wrap">
+            <button type="button" id="schedule-read" class="primary">Plan my week</button>
+            <label class="ghost file-btn">Upload file<input type="file" id="schedule-file" accept=".txt,.ics,text/plain,text/calendar"></label>
+            <button type="button" id="schedule-sample" class="ghost">Try a sample</button>
+          </div>
+          <p class="muted small">Your schedule stays in this browser. Nothing is uploaded.</p>
+        </div>
+        <div id="schedule-result" aria-live="polite"></div>
+      </section>
+    </aside>
+  </main>
+
+  <iframe id="legacy-frame" title="Legacy tunnel map" hidden></iframe>
+  <datalist id="building-list"></datalist>
+
+  <script src="app/campus-data.js"></script>
+  <script src="app/network.js"></script>
+  <script src="app/weather.js"></script>
+  <script src="app/routing.js"></script>
+  <script src="app/schedule.js"></script>
+  <script src="app/sample-schedule.js"></script>
+  <script src="app/map.js"></script>
+  <script src="app/app.js"></script>
 </body>
 </html>

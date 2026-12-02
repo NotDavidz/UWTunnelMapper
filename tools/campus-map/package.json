@@ -5,8 +5,8 @@
   "scripts": {
     "fetch": "./fetch-osm.sh",
     "build": "node build.js",
-    "test:paths": "node test/pathtest.js ../../script.js data/campus-map.json",
-    "test:ui": "node test/uitest.js ../.."
+    "test:paths": "node test/pathtest.js ../../legacy/script.js data/campus-map.json",
+    "test:ui": "node test/uitest.js ../../legacy"
   },
   "dependencies": {
     "clipper-lib": "6.4.2"
