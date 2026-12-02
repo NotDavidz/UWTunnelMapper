@@ -155,6 +155,7 @@ text.node-closed { fill: var(--bad); }
 .route-casing { fill: none; stroke: var(--map-ground); stroke-width: 11px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .85; }
 .route-leg { fill: none; stroke-width: 7px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: stroke-width .15s; }
 .route-tunnel { stroke: var(--route); }
+.route-inside { stroke: var(--route); stroke-width: 4px; opacity: .8; }   /* walking inside a building to or from its door */
 .route-outdoor { stroke: var(--outdoor); stroke-dasharray: 10 7; stroke-linecap: butt; animation: march 1.2s linear infinite; }
 .route-leg.leg-focus { stroke-width: 11px; }
 @keyframes march { to { stroke-dashoffset: -17; } }

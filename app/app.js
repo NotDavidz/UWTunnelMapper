@@ -169,17 +169,25 @@
       <div class="card route-card">
         <div class="route-head">
           <div><span class="big">${r.minutes} min</span> <span class="muted">· ${fmtM(r.distance)}</span></div>
-          <span class="pill ${r.outdoorDistance ? "pill-out" : "pill-in"}">${r.outdoorDistance ? fmtM(r.outdoorDistance) + " outdoors" : "All indoors"}</span>
+          <span class="pill ${r.outdoorDistance ? "pill-out" : "pill-in"}">${r.outdoorDistance
+            ? `${fmtM(r.outdoorDistance)} outdoors · ${r.timesOutside === 1 ? "out once" : `out ${r.timesOutside}×`}` : "All indoors"}</span>
         </div>
         ${note ? `<p class="note">${note}</p>` : ""}
         <ol class="steps">
           <li class="step step-start"><span class="step-dot dot-start"></span><b>${esc(a)}</b> <span class="muted">${esc(nameOf(a))}</span></li>
-          ${r.legs.map(l => `
+          ${r.legs.map((l, i) => {
+            const prevOut = i > 0 && r.legs[i - 1].kind === "outdoor", nextOut = r.legs[i + 1] && r.legs[i + 1].kind === "outdoor";
+            const how = l.kind === "outdoor"
+              ? `${prevOut ? "Keep walking outside" : "Go outside, walk"} ${fmtM(l.walk)}${nextOut ? "" : ", then back in"}`
+              : `Tunnel / bridge · ${fmtM(l.len)}`;
+            const passing = l.kind === "outdoor" && nextOut;
+            return `
             <li class="step step-${l.kind}" tabindex="0" data-from="${l.from}" data-to="${l.to}">
               <span class="step-line"></span>
-              <span class="step-how">${l.kind === "outdoor" ? "Walk outside" : "Tunnel / bridge"} · ${fmtM(l.len)}</span>
+              <span class="step-how">${how}</span>
             </li>
-            <li class="step"><span class="step-dot${l.to === b ? " dot-end" : ""}"></span><b>${esc(l.to)}</b> <span class="muted">${esc(nameOf(l.to))}</span></li>`).join("")}
+            <li class="step"><span class="step-dot${l.to === b ? " dot-end" : ""}"></span><b>${esc(l.to)}</b> <span class="muted">${passing ? "walk past, or through the ground floor" : esc(nameOf(l.to))}</span></li>`;
+          }).join("")}
         </ol>
       </div>`;
     for (const li of out.querySelectorAll(".step[data-from]")) {

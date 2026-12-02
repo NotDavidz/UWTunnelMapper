@@ -46,6 +46,8 @@ test("outdoor walks never cut through another tunnel building", () => {
     for (let i = 0; i < walk.length - 1; i++) {
       for (let s = 1; s < 10; s++) {
         const p = [walk[i][0] + (walk[i + 1][0] - walk[i][0]) * s / 10, walk[i][1] + (walk[i + 1][1] - walk[i][1]) * s / 10];
+        // covered walkways and building passages (like Two Row Path under ESC) really do go under buildings
+        if ((data.passages || []).some(pp => edgeDist(p, pp) < 3)) continue;
         for (const b of tunnelBuildings) {
           if (b.code === e.a || b.code === e.b) continue;
           // the drawn line is simplified by 1.5 m, so only count points well inside the outline
@@ -54,6 +56,19 @@ test("outdoor walks never cut through another tunnel building", () => {
       }
     }
   }
+});
+
+test("each walk records its outside part, which excludes the indoor walk to each door", () => {
+  for (const e of data.outdoor) {
+    assert.ok(e.walk > 0 && e.walk <= e.len, `${e.a}-${e.b}: walk ${e.walk} of ${e.len}`);
+    const stubs = Math.hypot(e.pts[0][0] - e.pts[1][0], e.pts[0][1] - e.pts[1][1]) + Math.hypot(e.pts.at(-1)[0] - e.pts.at(-2)[0], e.pts.at(-1)[1] - e.pts.at(-2)[1]);
+    assert.ok(Math.abs(e.len - e.walk - stubs) <= 3, `${e.a}-${e.b}: indoor ${e.len - e.walk} vs drawn ${stubs}`);
+  }
+});
+
+test("the covered Two Row Path beside ESC is walkable, so MC and RCH get a direct walk", () => {
+  const e = data.outdoor.find(o => net.key(o.a, o.b) === net.key("MC", "RCH"));
+  assert.ok(e && e.len < 450, `MC-RCH ${e && e.len}`);
 });
 
 test("no outdoor link touches a closed building", () => {

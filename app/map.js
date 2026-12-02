@@ -208,7 +208,15 @@
         if (legsSeen.has(k)) continue;
         legsSeen.add(k);
         el("path", { d: d(leg.pts), class: "route-casing" }, lyr.route);
-        el("path", { d: d(leg.pts), class: "route-leg route-" + leg.kind, "data-from": leg.from, "data-to": leg.to }, lyr.route);
+        if (leg.kind === "outdoor" && leg.pts.length >= 4) {
+          // centre -> door and door -> centre are indoor walking; only the middle is outside
+          const n = leg.pts.length;
+          for (const stub of [leg.pts.slice(0, 2), leg.pts.slice(n - 2)])
+            el("path", { d: d(stub), class: "route-leg route-inside", "data-from": leg.from, "data-to": leg.to }, lyr.route);
+          el("path", { d: d(leg.pts.slice(1, n - 1)), class: "route-leg route-outdoor", "data-from": leg.from, "data-to": leg.to }, lyr.route);
+        } else {
+          el("path", { d: d(leg.pts), class: "route-leg route-" + leg.kind, "data-from": leg.from, "data-to": leg.to }, lyr.route);
+        }
         pts.push(...leg.pts);
       }
       const on = new Set(routes.flatMap(r => r.legs.flatMap(l => [l.from, l.to])).concat(routes.map(r => r.start)));

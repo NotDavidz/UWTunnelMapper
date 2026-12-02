@@ -81,18 +81,20 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
 
   // ---- directions
   await page.goto(`${base}?weather=clear&time=day`);
-  await page.fill("#start", "qnc");
-  await page.fill("#end", "esc");
+  await page.fill("#start", "rch");
+  await page.fill("#end", "mc");
   check("Find route enables while typing", !(await page.$eval("#find", e => e.disabled)));
   await page.press("#end", "Enter");
   await page.waitForSelector(".route-card");
   const clearPill = await page.textContent(".route-card .pill");
-  check("clear weather QNC → ESC goes outside", /outdoors/.test(clearPill), clearPill);
+  check("clear weather RCH → MC goes outside once", /outdoors · out once/.test(clearPill), clearPill);
   check("outdoor leg is drawn along footpaths", await page.$$eval(".route-leg.route-outdoor", ps => ps.some(p => (p.getAttribute("d").match(/L/g) || []).length > 3)));
+  check("walking inside to the door is drawn as indoors", (await page.$$(".route-leg.route-inside")).length === 2);
+  check("steps say when to go out and back in", /Go outside, walk .* then back in/.test(await page.textContent(".route-card .steps")));
   await page.evaluate(() => UWApp.setConditions({ weather: "snow" }));
   const snowPill = await page.textContent(".route-card .pill");
-  check("snow reroutes QNC → ESC indoors", /All indoors/.test(snowPill), snowPill);
-  check("route is in the URL for sharing", /from=QNC&to=ESC/.test(page.url()), page.url());
+  check("snow reroutes RCH → MC indoors", /All indoors/.test(snowPill), snowPill);
+  check("route is in the URL for sharing", /from=RCH&to=MC/.test(page.url()), page.url());
 
   await page.fill("#start", "XYZ");
   check("unknown building shows a message", /Not a building/.test(await page.textContent("#start-msg")));

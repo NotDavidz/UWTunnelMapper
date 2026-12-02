@@ -1,7 +1,8 @@
 // Outdoor walking links between buildings, routed along real OpenStreetMap footpaths.
-// Adds `outdoor: [{a, b, len, pts, curated}]` to campus-map.json.
+// Adds `outdoor: [{a, b, len, walk, pts, curated}]` and `passages` (walkways under buildings) to campus-map.json.
 //   a, b     building codes
 //   len      metres: indoor walk from a's centre to the door, the footpath route, then the door to b's centre
+//   walk     metres of that spent outside (len minus the two indoor stubs)
 //   pts      the polyline drawn on the map (centre -> door -> footpaths -> door -> centre), in map metres
 //   curated  true for the four outdoor links the original map shows
 // Usage: node outdoor.js <campus.json> <geo.json> <campus-map.json (read and updated)> [walk-debug.json]
@@ -76,7 +77,9 @@ function classify(t) {
   if (!FOOT.has(hw) && !ROADS.has(hw)) return { drop: 'not a walkway' };
   if (t.indoor === 'yes' || t.indoor === 'corridor' || t.highway === 'corridor') return { drop: 'indoor' };
   if (t.level && !/^0(\.0)?$/.test(t.level)) return { drop: 'not ground level' };
-  const passage = t.tunnel === 'building_passage';
+  // passages under a building at ground level are outdoor walks even inside a footprint:
+  // tunnel=building_passage, and covered walkways like Two Row Path beside ESC
+  const passage = t.tunnel === 'building_passage' || (t.covered === 'yes' && !t.bridge && !(Number(t.layer) < 0));
   if (t.tunnel && !passage) return { drop: 'tunnel' };
   if (t.covered === 'yes' && (t.bridge || Number(t.layer) < 0)) return { drop: 'enclosed bridge or underground' };
   const footOk = ['yes', 'designated', 'permissive'].includes(t.foot);
@@ -99,6 +102,7 @@ const link = (p, q, cost) => {
   nodes.get(a).adj.push([b, L, L * cost]); nodes.get(b).adj.push([a, L, L * cost]);
 };
 const debug = { kept: [], dropped: [] };
+const passages = [];                // ways that pass under a building at ground level (saved for the map data)
 let droppedInside = 0;
 for (const e of osm.elements) {
   if (e.type !== 'way' || !e.geometry) continue;
@@ -122,6 +126,7 @@ for (const e of osm.elements) {
     link(pts[i], pts[i + 1], c.cost);
   }
   debug.kept.push({ id: e.id, kind: c.kind, pts });
+  if (c.passage) passages.push(pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]));
   // plazas (pedestrian areas) can be crossed directly, not only walked around the edge
   if (c.area && pts.length > 3) {
     const ring = pts.slice(0, -1);
@@ -241,6 +246,7 @@ function simplify(pts, tol) {
 // every nearby pair gets its own direct walk, so routes never detour through a third building's centre
 const tunnelKeys = new Set(net.tunnelPairs.map(([a, b]) => net.key(a, b)));
 const links = [];
+let doorways = 0;
 for (const a of codes) {
   if (!doors[a].length) continue;
   const { cost, len, prev } = dijkstra(a);
@@ -263,10 +269,15 @@ for (const a of codes) {
     for (;;) { trail.push(nodes.get(u).p); const pr = prev.get(u); if (pr.door) { startDoor = pr.door; break; } u = pr.node; }
     trail.push(startDoor);
     const pts = [centre(a), ...simplify(trail.reverse(), 1.5), centre(b)].map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]);
-    links.push({ a, b, len: Math.round(best.len), pts, curated });
+    // the walk inside each building (centre to door) is indoors; only the part in between is outside
+    const inside = dist(centre(a), startDoor) + dist(best.d.door, centre(b));
+    const walk = Math.round(best.len - inside);
+    if (walk < 5 && !curated) { doorways++; continue; }               // doors that touch: a doorway between buildings, not a walk outside
+    links.push({ a, b, len: Math.round(best.len), walk, pts, curated });
   }
 }
 out.outdoor = links.sort((x, y) => (x.a + x.b).localeCompare(y.a + y.b));
+out.passages = passages;
 fs.writeFileSync(mapPath, JSON.stringify(out));
 if (debugPath) {
   debug.doors = Object.fromEntries(Object.entries(doors).map(([c, l]) => [c, l.map(d => ({ door: d.door, node: nodes.get(d.node).p }))]));
@@ -274,7 +285,7 @@ if (debugPath) {
 }
 const missing = net.OUTSIDE_LINKS.filter(([a, b]) => !out.outdoor.some(e => net.key(e.a, e.b) === net.key(a, b)));
 const why = {}; for (const d of debug.dropped) why[d.why] = (why[d.why] || 0) + 1;
-console.log(`outdoor links: ${out.outdoor.length} (${out.outdoor.filter(e => e.curated).length} curated); walk graph ${nodes.size} nodes; ${gapsClosed} mapping gaps closed`);
+console.log(`outdoor links: ${out.outdoor.length} (${out.outdoor.filter(e => e.curated).length} curated); walk graph ${nodes.size} nodes; ${gapsClosed} mapping gaps closed; ${doorways} touching-door pairs skipped`);
 console.log(`  dropped ways: ${Object.entries(why).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 if (doorless.length) console.log(`  no mapped entrance (using path dead-ends or nearest point): ${doorless.join(' ')}`);
 if (missing.length) console.log(`  WARNING: no footpath route for ${missing.map(p => p.join('-')).join(', ')}`);

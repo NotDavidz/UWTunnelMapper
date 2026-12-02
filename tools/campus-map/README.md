@@ -31,7 +31,7 @@ Pipeline:
    - **What is left out:** indoor or upper-level corridors, enclosed bridges, parking aisles, private or `access=no` ways, informal or grass desire paths, and any path segment that runs through a building footprint. Footprints raised off the ground, such as skywalks, don't count. Where a dropped corridor meets a wall, its outdoor end is kept as a doorway.
    - **Doors:** mapped entrances (not emergency exits), plus path dead-ends that stop at a wall. A door only joins a path if the link doesn't cut through a building.
    - **Gaps and islands:** small mapping gaps (up to 6 m) are closed, and only the main connected network is kept.
-   - **Walks:** every pair of nearby buildings gets its own direct walk, up to 650 m, so routes never detour through a third building's centre.
+   - **Walks:** every pair of nearby buildings gets its own direct walk, up to 650 m, so routes never detour through a third building's centre. Each walk records how much of it is actually outside (`walk`), apart from the indoor walk to each door. Buildings whose doors touch get no walk.
 
    Pass a 4th argument (`node src/outdoor.js data/campus.json data/geo.json data/campus-map.json data/walk-debug.json`) to write the kept and dropped ways and the doors for inspection.
 5. `map-template.html` draws the standalone map, and `build.js` copies the data into `app/campus-data.js` for the app.

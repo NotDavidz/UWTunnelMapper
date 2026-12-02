@@ -43,26 +43,51 @@ test("route legs join up and their lengths add to the total", () => {
   assert.equal(r.distance, r.legs.reduce((s, l) => s + l.len, 0));
 });
 
-test("Dijkstra finds the true minimum: no single edge can shorten any shortest route", () => {
-  const model = R.costModel("shortest");
-  for (const a of open) {
-    const { dist } = R.dijkstra(graph, a, model);
-    for (const e of graph.edges) {
-      if (e.closed || graph.closed(e.a) || graph.closed(e.b)) continue;
-      const w = R.weightOf(e, model);
-      if (dist[e.a] !== undefined) assert.ok(dist[e.b] <= dist[e.a] + w + 1e-6, `${a}: ${e.a}-${e.b}`);
-      if (dist[e.b] !== undefined) assert.ok(dist[e.a] <= dist[e.b] + w + 1e-6, `${a}: ${e.b}-${e.a}`);
+test("Dijkstra finds the true minimum: no move between in/out states can shorten any route", () => {
+  for (const model of [R.costModel("shortest"), R.costModel("weather", { weather: "rain", time: "night" })]) {
+    for (const a of open) {
+      const { cost } = R.search(graph, a, model);
+      for (const u in cost) for (const [v, w] of R.neighbors(graph, u, model)) {
+        assert.ok(cost[v] !== undefined && cost[v] <= cost[u] + w + 1e-6, `${a}: ${u} → ${v}`);
+      }
     }
   }
 });
 
-test("bad weather moves routes indoors (QNC → ESC)", () => {
-  const sunny = route("QNC", "ESC");
-  const snowy = route("QNC", "ESC", "weather", { weather: "snow", time: "night" });
-  assert.ok(sunny.outdoorDistance > 0, "takes the outdoor shortcut when it is clear");
+test("bad weather moves routes indoors (RCH → MC)", () => {
+  const sunny = route("RCH", "MC");
+  const snowy = route("RCH", "MC", "weather", { weather: "snow", time: "night" });
+  assert.deepEqual(sunny.path, ["RCH", "MC"], "one direct walk when it is clear");
+  assert.equal(sunny.timesOutside, 1);
   assert.equal(snowy.outdoorDistance, 0, "stays inside in snow");
-  assert.deepEqual(snowy.path, ["QNC", "B2", "B1", "ESC"]);
+  assert.deepEqual(snowy.path, ["RCH", "E2", "E3", "CIM", "DC", "C2", "MC"]);
   assert.ok(snowy.distance > sunny.distance);
+});
+
+test("going out and back in costs a penalty, so short outdoor shortcuts are not worth it", () => {
+  // QNC → ESC: outside is 152 m, the tunnels via B2 and B1 are 183 m
+  assert.ok(route("QNC", "ESC", "shortest").outdoorDistance > 0, "shortest walk still cuts outside");
+  assert.equal(route("QNC", "ESC").outdoorDistance, 0, "weather-aware stays in the tunnels even when clear");
+  const noPenalty = { ...R.costModel("weather", clearDay), transition: 0 };
+  assert.ok(R.route(graph, "QNC", "ESC", noPenalty).outdoorDistance > 0, "without the penalty it would cut outside");
+});
+
+test("penalty is paid per trip outside, not per outdoor segment", () => {
+  for (const a of open) for (const b of open) {
+    const r = a !== b && route(a, b);
+    if (!r) continue;
+    const exits = r.legs.filter((l, i) => l.kind === "outdoor" && (i === 0 || r.legs[i - 1].kind !== "outdoor")).length;
+    assert.equal(r.timesOutside, exits, `${a} → ${b}`);
+    assert.equal(r.transitions, 2 * exits, `${a} → ${b}`);
+    const cost = r.legs.reduce((s, l) => s + R.weightOf(l, r.model), 0) + r.transitions * r.model.transition;
+    assert.ok(Math.abs(cost - r.cost) <= 1, `${a} → ${b}: ${cost} vs ${r.cost}`);
+  }
+});
+
+test("routes never pop outside for one block and straight back in when the tunnels are close", () => {
+  // the original complaint: RCH → ESC outside, then C2 and MC inside, when a direct walk exists
+  const r = route("RCH", "MC");
+  assert.ok(!(r.legs.some(l => l.kind === "outdoor") && r.legs.some(l => l.kind === "tunnel")), r.path.join(" "));
 });
 
 test("nearby buildings get a direct walk instead of a detour through another building (DP → SCH)", () => {
