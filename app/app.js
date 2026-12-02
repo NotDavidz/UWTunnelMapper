@@ -157,9 +157,15 @@
     const shortest = R.route(graph, a, b, R.costModel("shortest"));
     const factor = model.outdoorFactor;
     let note = "";
-    if (state.mode === "weather" && shortest && shortest.distance < r.distance) {
-      const why = factor > NICE_FACTOR ? `to keep you inside (${esc(W.describe(state.conditions).toLowerCase())})` : "but keeps you inside";
-      note = `Shortest walk is ${fmtM(shortest.distance)} with ${fmtM(shortest.outdoorDistance)} outdoors. This route is ${fmtM(r.distance - shortest.distance)} longer ${why}.`;
+    const extra = shortest ? r.distance - shortest.distance : 0;
+    const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
+    if (state.mode === "weather" && extra > 0 && r.outdoorDistance < shortest.outdoorDistance) {
+      // longer, but less of it outside
+      const why = factor > NICE_FACTOR ? `to keep you inside (${esc(W.describe(state.conditions).toLowerCase())})` : "but keeps you inside more";
+      note = `Shortest walk is ${fmtM(shortest.distance)} with ${fmtM(shortest.outdoorDistance)} outdoors. This route is ${fmtM(extra)} longer ${why}.`;
+    } else if (state.mode === "weather" && extra > 0 && r.timesOutside < shortest.timesOutside) {
+      // longer, but fewer trips in and out (stairs and doors)
+      note = `Shortest walk is ${fmtM(shortest.distance)} but goes outside ${times(shortest.timesOutside)}. This route is ${fmtM(extra)} longer and goes outside ${times(r.timesOutside)}, so fewer stairs and doors.`;
     } else if (state.mode === "weather" && factor <= NICE_FACTOR && r.outdoorDistance > 0) {
       note = "Nice out, so this route takes the outdoor shortcut. Pick “Stay inside” to avoid it.";
     } else if (state.mode === "indoor" && r.outdoorDistance > 0) {

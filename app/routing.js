@@ -1,21 +1,29 @@
 // Route finding on the campus graph with Dijkstra's algorithm.
 //
-// Each building has two states: "in" (inside it, on the tunnel and bridge network) and "out" (outside,
-// at one of its doors). Tunnels join "in" states; outdoor walks join "out" states. Switching between
-// the two costs a transition penalty, because the tunnels and bridges are rarely at ground level:
-// getting from the network to the street usually means stairs or an elevator, and a door.
-// So a route pays once for every time it actually goes outside and once for coming back in, and
-// a run of outdoor walks past several buildings is not charged as going in and out of each.
+// Each building has three states:
+//   "in"  inside it, on the tunnel and bridge network
+//   "out" just left it, setting off on an outdoor walk
+//   "arr" just arrived outside it at the end of an outdoor walk
+// Tunnels join "in" states; outdoor walks go from "out" to "arr". From "arr" you either go in (paying
+// the transition penalty) or carry on walking outside past the building (paying a small pass-through
+// cost). Going in or out costs a transition penalty because the tunnels and bridges are rarely at
+// ground level: getting from the network to the street usually means stairs or an elevator, and a door.
+// So a route pays once for every time it actually goes outside and once for coming back in.
 //
-// Edge weights are metres. The outdoor part of a walk is multiplied by the weather factor; the short
-// indoor stubs at each end of an outdoor walk (building centre to door) are not.
+// Edge weights are metres. Tunnel lengths are straight lines between building centres, so they are
+// scaled by INDOOR_DETOUR for corridors that wind and change floors. The outdoor part of a walk is
+// multiplied by the weather factor; the short indoor stubs at each end (building centre to door) are not.
+// The pass-through cost stops a chain of walks "through" a building's centre from beating the direct
+// walk just because its made-up stubs count as cheaper indoor metres.
 // Browser global `UWRouting`; Node `require`.
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./weather.js"));
   else root.UWRouting = factory(root.UWWeather);
 })(typeof self !== "undefined" ? self : this, function (UWWeather) {
   const WALK_M_PER_MIN = 80;        // about 4.8 km/h
-  const TRANSITION_M = 30;          // each exit from or entry to the tunnel network (stairs, doors)
+  const TRANSITION_M = 15;          // each exit from or entry to the tunnel network (stairs, doors)
+  const PASS_M = 25;                // walking on past a building between two outdoor walks
+  const INDOOR_DETOUR = 1.2;        // real corridors are longer than the straight line between centres
   const INDOOR_ONLY_FACTOR = 25;    // "stay inside": outdoors only when there is no indoor way
 
   const MODES = {
@@ -26,9 +34,9 @@
 
   // Turn route preference + conditions into the cost model Dijkstra uses
   function costModel(mode, conditions) {
-    if (mode === "shortest") return { mode, outdoorFactor: 1, transition: 0 };
-    if (mode === "indoor") return { mode, outdoorFactor: INDOOR_ONLY_FACTOR, transition: TRANSITION_M };
-    return { mode: "weather", outdoorFactor: UWWeather.outdoorFactor(conditions), transition: TRANSITION_M };
+    if (mode === "shortest") return { mode, outdoorFactor: 1, transition: 0, pass: 0 };
+    if (mode === "indoor") return { mode, outdoorFactor: INDOOR_ONLY_FACTOR, transition: TRANSITION_M, pass: PASS_M };
+    return { mode: "weather", outdoorFactor: UWWeather.outdoorFactor(conditions), transition: TRANSITION_M, pass: PASS_M };
   }
 
   // data: CAMPUS_DATA (codes, outdoor); net: UWNetwork
@@ -42,7 +50,7 @@
 
     for (const [a, b] of net.tunnelPairs) {
       if (!pos(a) || !pos(b)) continue;
-      const len = Math.round(straight(a, b));
+      const len = Math.round(straight(a, b) * INDOOR_DETOUR);
       add({ a, b, kind: "tunnel", len, walk: 0, pts: [pos(a), pos(b)], closed: net.isTunnelClosed(a, b), curated: false });
     }
     const have = new Set();
@@ -65,23 +73,26 @@
   // cost of one edge: indoor metres count 1x, outdoor metres count the weather factor
   const weightOf = (e, model) => e.kind === "outdoor" ? (e.len - e.walk) + e.walk * model.outdoorFactor : e.len;
 
-  const IN = c => c + ":in", OUT = c => c + ":out";
+  const IN = c => c + ":in", OUT = c => c + ":out", ARR = c => c + ":arr";
   const parse = s => { const i = s.lastIndexOf(":"); return [s.slice(0, i), s.slice(i + 1)]; };
 
-  // The moves available from one state: [next state, cost, edge or null for a transition]
+  // The moves available from one state: [next state, cost, edge or null, kind of move]
   function neighbors(graph, state, model) {
     const [c, side] = parse(state);
-    const list = [[side === "in" ? OUT(c) : IN(c), model.transition, null]];
+    const list = [];
+    if (side === "in") list.push([OUT(c), model.transition, null, "exit"]);
+    if (side === "arr") list.push([IN(c), model.transition, null, "enter"], [OUT(c), model.pass || 0, null, "pass"]);
     for (const e of graph.adj[c] || []) {
-      if (e.closed || (e.kind === "tunnel") !== (side === "in")) continue;
+      if (e.closed) continue;
+      if (side === "in" ? e.kind !== "tunnel" : side !== "out" || e.kind !== "outdoor") continue;
       const v = e.a === c ? e.b : e.a;
       if (graph.closed(v)) continue;
-      list.push([side === "in" ? IN(v) : OUT(v), weightOf(e, model), e]);
+      list.push([side === "in" ? IN(v) : ARR(v), weightOf(e, model), e, e.kind]);
     }
     return list;
   }
 
-  // Dijkstra with a binary heap over the in/out states, starting inside `start`.
+  // Dijkstra with a binary heap over the in/out/arr states, starting inside `start`.
   // Returns { cost, prev } keyed by state, plus dist: building -> cost to be inside it.
   function search(graph, start, model) {
     const cost = { [IN(start)]: 0 }, prev = {}, done = new Set(), heap = [[0, IN(start)]];
@@ -91,10 +102,10 @@
       const [d, u] = pop();
       if (done.has(u)) continue;
       done.add(u);
-      for (const [v, w, e] of neighbors(graph, u, model)) {
+      for (const [v, w, e, move] of neighbors(graph, u, model)) {
         if (done.has(v)) continue;
         const nd = d + w;
-        if (cost[v] === undefined || nd < cost[v] - 1e-9) { cost[v] = nd; prev[v] = { from: u, edge: e }; push([nd, v]); }
+        if (cost[v] === undefined || nd < cost[v] - 1e-9) { cost[v] = nd; prev[v] = { from: u, edge: e, move }; push([nd, v]); }
       }
     }
     const dist = {};
@@ -106,10 +117,11 @@
   // Walk back from being inside `end` to being inside `start`, collecting legs and transitions
   function unwind(start, end, prev) {
     const legs = [];
-    let transitions = 0, s = IN(end);
+    let transitions = 0, passes = 0, s = IN(end);
     while (s !== IN(start)) {
-      const { from, edge } = prev[s];
-      if (!edge) transitions++;
+      const { from, edge, move } = prev[s];
+      if (move === "pass") passes++;
+      else if (!edge) transitions++;
       else {
         const [to] = parse(s), [fromCode] = parse(from);
         legs.unshift({ from: fromCode, to, kind: edge.kind, len: edge.len, walk: edge.walk, curated: edge.curated,
@@ -117,15 +129,15 @@
       }
       s = from;
     }
-    return { legs, transitions };
+    return { legs, transitions, passes };
   }
 
   function summarize(start, end, walked, cost, model) {
-    const { legs, transitions } = walked;
+    const { legs, transitions, passes = 0 } = walked;
     const distance = legs.reduce((s, l) => s + l.len, 0);
     const outdoor = legs.filter(l => l.kind === "outdoor").reduce((s, l) => s + l.walk, 0);
     return { start, end, path: [start, ...legs.map(l => l.to)], legs, distance, outdoorDistance: outdoor,
-      timesOutside: transitions / 2, transitions,
+      timesOutside: transitions / 2, transitions, passes,
       minutes: Math.max(1, Math.round(distance / WALK_M_PER_MIN)), cost: Math.round(cost), model };
   }
 
@@ -133,7 +145,7 @@
   function route(graph, start, end, model) {
     if (!graph.adj[start] || !graph.adj[end]) return null;
     if (graph.closed(start) || graph.closed(end)) return null;
-    if (start === end) return summarize(start, end, { legs: [], transitions: 0 }, 0, model);
+    if (start === end) return summarize(start, end, { legs: [], transitions: 0, passes: 0 }, 0, model);
     const { dist, prev } = search(graph, start, model);
     if (dist[end] === undefined) return null;
     return summarize(start, end, unwind(start, end, prev), dist[end], model);
@@ -169,5 +181,5 @@
     return { codes: list, edges, distance, unreachable };
   }
 
-  return { MODES, WALK_M_PER_MIN, TRANSITION_M, INDOOR_ONLY_FACTOR, costModel, createGraph, dijkstra, search, neighbors, route, spanningTree, weightOf };
+  return { MODES, WALK_M_PER_MIN, TRANSITION_M, PASS_M, INDOOR_DETOUR, INDOOR_ONLY_FACTOR, costModel, createGraph, dijkstra, search, neighbors, route, spanningTree, weightOf };
 });

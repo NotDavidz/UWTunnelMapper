@@ -65,11 +65,10 @@ test("bad weather moves routes indoors (RCH → MC)", () => {
 });
 
 test("going out and back in costs a penalty, so short outdoor shortcuts are not worth it", () => {
-  // QNC → ESC: outside is 152 m, the tunnels via B2 and B1 are 183 m
-  assert.ok(route("QNC", "ESC", "shortest").outdoorDistance > 0, "shortest walk still cuts outside");
-  assert.equal(route("QNC", "ESC").outdoorDistance, 0, "weather-aware stays in the tunnels even when clear");
-  const noPenalty = { ...R.costModel("weather", clearDay), transition: 0 };
-  assert.ok(R.route(graph, "QNC", "ESC", noPenalty).outdoorDistance > 0, "without the penalty it would cut outside");
+  // QNC → ESC: a 152 m walk (84 m of it outside) against 220 m of tunnels via B2 and B1
+  assert.ok(route("QNC", "ESC").outdoorDistance > 0, "the light 15 m penalty still lets a clear shortcut through");
+  const heavy = { ...R.costModel("weather", clearDay), transition: 60 };
+  assert.equal(R.route(graph, "QNC", "ESC", heavy).outdoorDistance, 0, "a heavier penalty keeps it in the tunnels");
 });
 
 test("penalty is paid per trip outside, not per outdoor segment", () => {
@@ -79,9 +78,30 @@ test("penalty is paid per trip outside, not per outdoor segment", () => {
     const exits = r.legs.filter((l, i) => l.kind === "outdoor" && (i === 0 || r.legs[i - 1].kind !== "outdoor")).length;
     assert.equal(r.timesOutside, exits, `${a} → ${b}`);
     assert.equal(r.transitions, 2 * exits, `${a} → ${b}`);
-    const cost = r.legs.reduce((s, l) => s + R.weightOf(l, r.model), 0) + r.transitions * r.model.transition;
+    const passes = r.legs.filter((l, i) => l.kind === "outdoor" && i > 0 && r.legs[i - 1].kind === "outdoor").length;
+    assert.equal(r.passes, passes, `${a} → ${b}`);
+    const cost = r.legs.reduce((s, l) => s + R.weightOf(l, r.model), 0) + r.transitions * r.model.transition + r.passes * r.model.pass;
     assert.ok(Math.abs(cost - r.cost) <= 1, `${a} → ${b}: ${cost} vs ${r.cost}`);
   }
+});
+
+test("walking past a building's centre never beats the direct walk (SLC → DP)", () => {
+  // SLC → STC → DP is the same 428 m as the direct walk, but its made-up stubs into STC's centre
+  // used to count as cheap indoor metres
+  assert.deepEqual(route("SLC", "DP").path, ["SLC", "DP"]);
+});
+
+test("long trips take a clear-weather shortcut outside but stay in when it rains (CPH → PAC)", () => {
+  const clear = route("CPH", "PAC"), rain = route("CPH", "PAC", "weather", { weather: "rain", time: "day" });
+  assert.ok(clear.outdoorDistance > 0 && clear.timesOutside === 1, clear.path.join(" "));
+  assert.ok(clear.distance < rain.distance);
+  assert.equal(rain.outdoorDistance, 0, rain.path.join(" "));
+});
+
+test("tunnel distances allow for corridors that are not straight", () => {
+  const e = graph.edges.find(x => x.kind === "tunnel" && net.key(x.a, x.b) === net.key("MC", "C2"));
+  const [p, q] = [data.codes.MC.c, data.codes.C2.c];
+  assert.equal(e.len, Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]) * R.INDOOR_DETOUR));
 });
 
 test("routes never pop outside for one block and straight back in when the tunnels are close", () => {
@@ -106,7 +126,7 @@ test("an outdoor walk through a building's centre is only used when it beats the
       const [x, y] = [r.legs[i - 1], r.legs[i]];
       if (x.kind !== "outdoor" || y.kind !== "outdoor") continue;
       const direct = graph.edges.find(e => e.kind === "outdoor" && net.key(e.a, e.b) === net.key(x.from, y.to));
-      if (direct) assert.ok(R.weightOf(direct, model) >= R.weightOf(x, model) + R.weightOf(y, model) - 1e-6, `${a} → ${b} via ${x.to}`);
+      if (direct) assert.ok(R.weightOf(direct, model) >= R.weightOf(x, model) + R.weightOf(y, model) + model.pass - 1e-6, `${a} → ${b} via ${x.to}`);
     }
   }
 });

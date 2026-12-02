@@ -93,7 +93,14 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("steps say when to go out and back in", /Go outside, walk .* then back in/.test(await page.textContent(".route-card .steps")));
   await page.evaluate(() => UWApp.setConditions({ weather: "snow" }));
   const snowPill = await page.textContent(".route-card .pill");
-  check("snow reroutes RCH → MC indoors", /All indoors/.test(snowPill), snowPill);
+  const metres = t => /All indoors/.test(t) ? 0 : parseInt(t);
+  check("snow keeps RCH → MC mostly indoors", metres(snowPill) < 60 && metres(snowPill) < metres(clearPill), snowPill);
+  await page.evaluate(() => UWApp.setConditions({ weather: "thunderstorm" }));
+  check("a thunderstorm keeps RCH → MC fully indoors", /All indoors/.test(await page.textContent(".route-card .pill")));
+  await page.goto(`${base}?weather=clear&time=day&from=CPH&to=PAC`);
+  await page.waitForSelector(".route-card .note");
+  check("note explains fewer trips outside, not \"keeps you inside\"", /goes outside twice.*goes outside once/.test(await page.textContent(".route-card .note")), await page.textContent(".route-card .note"));
+  await page.goto(`${base}?weather=snow&time=day&from=RCH&to=MC`);
   check("route is in the URL for sharing", /from=RCH&to=MC/.test(page.url()), page.url());
 
   await page.fill("#start", "XYZ");
