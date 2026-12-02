@@ -1,0 +1,17 @@
+{
+  "name": "uw-campus-map",
+  "private": true,
+  "description": "Builds a real-geography map of the UW tunnel system from OpenStreetMap data",
+  "scripts": {
+    "fetch": "./fetch-osm.sh",
+    "build": "node build.js",
+    "test:paths": "node test/pathtest.js ../../script.js data/campus-map.json",
+    "test:ui": "node test/uitest.js ../.."
+  },
+  "dependencies": {
+    "clipper-lib": "6.4.2"
+  },
+  "devDependencies": {
+    "d3": "7.9.0"
+  }
+}

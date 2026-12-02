@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UW Tunnel Map</title>
+<style>
+  :root { --gold:#b88701; --bld:#ecebe6; --bldEdge:#d6d3cb; --tbld:#efe6c8; --tbldEdge:#c9b27a;
+          --road:#f3f0e8; --roadEdge:#d2cbbb; --path:#d8d0bd; --tunnel:#969696; --closed:#d38a8a;
+          --ion:#0072bc; --grt:#d8731a; --go:#4a7729; --fed:#2b7a8c; --rail:#8b8b8b; }
+  body { margin:0; background:#f6f5f1; font-family: Arial, sans-serif; color:#222; }
+  .frame { border:12px solid rgb(221,180,68); background:#fff; display:inline-block; margin:12px; }
+  svg { display:block; }
+  .lbl { font-weight:bold; paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
+  .road-lbl { font-size:11px; font-style:italic; fill:#8a8370; letter-spacing:.4px; paint-order:stroke; stroke:#fff; stroke-width:3px; }
+</style>
+</head>
+<body>
+<div id="map" class="frame"></div>
+<script>
+const D = /*DATA*/null;
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent, text) { const n=document.createElementNS(NS,tag); for (const k in attrs) n.setAttribute(k,attrs[k]); if (text!==undefined) n.textContent=text; parent&&parent.appendChild(n); return n; }
+
+function simplify(pts, tol) { if (pts.length < 3) return pts; const a = pts[0], b = pts[pts.length-1];
+  let idx = -1, dmax = 0; const dx = b[0]-a[0], dy = b[1]-a[1], L = Math.hypot(dx,dy);
+  for (let i = 1; i < pts.length-1; i++) { const d = L < 1e-6 ? Math.hypot(pts[i][0]-a[0], pts[i][1]-a[1]) : Math.abs(dy*pts[i][0]-dx*pts[i][1]+b[0]*a[1]-b[1]*a[0])/L; if (d > dmax) { dmax = d; idx = i; } }
+  if (dmax <= tol) return [a, b]; return [...simplify(pts.slice(0, idx+1), tol).slice(0, -1), ...simplify(pts.slice(idx), tol)]; }
+const cx = Object.values(D.codes).map(c=>c.c[0]), cy = Object.values(D.codes).map(c=>c.c[1]);
+const pad = 110; D.region = [Math.min(...cx)-pad, Math.min(...cy)-pad-60, Math.max(...cx)+pad+40, Math.max(...cy)+pad];
+const [rx0, ry0, rx1, ry1] = D.region, PX = 1.35, TOP = 90, LEG = 122;
+const W = (rx1 - rx0) * PX, H = (ry1 - ry0) * PX + TOP + LEG;
+const P = ([x, y]) => [((x - rx0) * PX).toFixed(1), ((y - ry0) * PX + TOP).toFixed(1)];
+const pathD = pts => "M" + pts.map(p => P(p).join(",")).join("L");
+// smooth curve through points (Catmull-Rom converted to cubic Béziers)
+function curveD(pts) {
+  const q = pts.map(p => P(p).map(Number)); if (q.length < 3) return pathD(pts);
+  let d = `M${q[0][0]},${q[0][1]}`;
+  for (let i = 0; i < q.length - 1; i++) {
+    const p0 = q[i-1] || q[i], p1 = q[i], p2 = q[i+1], p3 = q[i+2] || p2;
+    const c1 = [p1[0] + (p2[0]-p0[0])/6, p1[1] + (p2[1]-p0[1])/6], c2 = [p2[0] - (p3[0]-p1[0])/6, p2[1] - (p3[1]-p1[1])/6];
+    d += `C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+// Official logo files can be dropped in here (e.g. "logos/go.svg") if you choose to use them; null = text badge
+const LOGOS = { go: null, ion: null, grt: null };
+
+const svg = el("svg", {width:W, height:H, viewBox:`0 0 ${W} ${H}`}, document.getElementById("map"));
+el("rect", {x:0, y:0, width:W, height:H, fill:"#fff"}, svg);
+el("text", {x:W/2, y:42, "text-anchor":"middle", fill:"#b88701", "font-size":30, "font-weight":"bold"}, svg, "University of Waterloo Tunnel and Bridge System");
+el("text", {x:W/2, y:70, "text-anchor":"middle", fill:"#555", "font-size":16, "font-weight":"bold"}, svg, "Buildings at their real positions · ION, GO and GRT stops");
+const defs = el("defs", {}, svg);
+const cp = el("clipPath", {id:"clip"}, defs); el("rect", {x:0, y:TOP, width:W, height:(ry1-ry0)*PX}, cp);
+const g = el("g", {"clip-path":"url(#clip)"}, svg);
+
+// main roads only, smoothed, single soft stroke
+const MAIN = { "Ring Road": 9, "University Avenue West": 12, "Columbia Street West": 12, "Phillip Street": 8 };
+for (const r of D.roads) if (MAIN[r.name]) el("path", {d:curveD(simplify(r.pts, 5)), fill:"none", stroke:"#ece8dd", "stroke-width":MAIN[r.name], "stroke-linecap":"round", "stroke-linejoin":"round"}, g);
+// main campus paths (most-walked routes between buildings), smoothed
+for (const mp of D.mainPaths || []) el("path", {d:curveD(simplify(mp, 2.5)), fill:"none", stroke:"#e4ddcc", "stroke-width":3.5, "stroke-linecap":"round", "stroke-linejoin":"round"}, g);
+// tunnel-system buildings only, simplified outlines
+for (const b of D.buildings) if (b.code) for (const poly of (b.polys || [b.poly])) el("polygon", {points:simplify(poly, 2).map(p=>P(p).join(",")).join(" "), fill:"#f4edd6", stroke:"#e0d2a4", "stroke-width":1}, g);
+// ION line only (no freight tracks)
+const rlen = pts => pts.reduce((t,p,i)=>i?t+Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1]):0,0);
+// join ION pieces that share endpoints into continuous lines, so the curve has no kinks at the joins
+const ionLines = (() => { let parts = D.rail.filter(r=>r.kind==="light_rail").map(r=>[...r.pts]); const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<3;
+  let merged = true; while (merged) { merged = false;
+    outer: for (let i=0;i<parts.length;i++) for (let j=0;j<parts.length;j++) { if (i===j) continue; const A=parts[i], Bp=parts[j];
+      let joined = null;
+      if (near(A[A.length-1], Bp[0])) joined = [...A, ...Bp.slice(1)];
+      else if (near(A[A.length-1], Bp[Bp.length-1])) joined = [...A, ...[...Bp].reverse().slice(1)];
+      if (joined) { parts = parts.filter((_,k)=>k!==i&&k!==j); parts.push(joined); merged = true; break outer; } } }
+  return parts.filter(p => rlen(p) > 300); })();
+// single smooth centreline: join mainline pieces, resample every 10 m along the line, average ±70 m along the line
+const ionCentre = (() => {
+  const main = ionLines.sort((a,b)=>rlen(b)-rlen(a))[0] || [];
+  const clip = main.filter(p=>p[1]>ry0-300&&p[1]<ry1+300&&p[0]>rx0-300&&p[0]<rx1+300);
+  const rs = [clip[0]]; let carry = 0;
+  for (let i = 1; i < clip.length; i++) { const a = clip[i-1], b = clip[i], L = Math.hypot(b[0]-a[0], b[1]-a[1]);
+    let t = 10 - carry; while (t <= L) { rs.push([a[0]+(b[0]-a[0])*t/L, a[1]+(b[1]-a[1])*t/L]); t += 10; } carry = L - (t - 10); }
+  const K = 7, sm = rs.map((p, i) => { const w = rs.slice(Math.max(0, i-K), i+K+1); return [w.reduce((s,q)=>s+q[0],0)/w.length, w.reduce((s,q)=>s+q[1],0)/w.length]; });
+  return sm.filter((p, i) => i % 4 === 0 || i === sm.length - 1); })();
+for (const r of [{pts: ionCentre}]) el("path",{d:curveD(r.pts),fill:"none",stroke:"var(--ion)","stroke-width":6,"stroke-linecap":"round","stroke-linejoin":"round"},g);
+
+// road name labels along the longest piece of each named major road
+const named = {};
+for (const r of D.roads) if (r.name && ["Ring Road","University Avenue West","Columbia Street West","Phillip Street"].includes(r.name)) {
+  const len = r.pts.reduce((s,p,i)=>i?s+Math.hypot(p[0]-r.pts[i-1][0],p[1]-r.pts[i-1][1]):0,0);
+  (named[r.name] = named[r.name] || []).push({len, pts:r.pts});
+}
+let pid = 0;
+for (const name in named) {
+  const pieces = named[name].sort((a,b)=>b.len-a.len).slice(0, name==="Ring Road"?2:1);
+  for (const pc of pieces) { if (pc.len < 90) continue;
+    let pts = simplify(pc.pts, 6); if (pts[pts.length-1][0] < pts[0][0]) pts = [...pts].reverse();   // keep text upright
+    const id = "rp" + (pid++); el("path", {id, d:curveD(pts), fill:"none"}, defs);
+    const t = el("text", {class:"road-lbl", dy:4}, g); const tp = el("textPath", {href:"#"+id, startOffset:"50%", "text-anchor":"middle"}, t, name.toUpperCase());
+  }
+}
+
+// tunnels, outdoor connections (same list as script.js), and an optional highlighted route (?route=EXP,LHI,PAC,...)
+const OUTSIDE = [["PAC","LHI"],["DP","AL"],["EV3","NH"],["DWE","SCH"]];
+const ROUTE = (new URLSearchParams(location.search).get("route") || "").split(",").filter(Boolean);
+const onRoute = new Set(ROUTE.slice(1).map((c, i) => [ROUTE[i], c].sort().join("|")));
+const dimmed = ROUTE.length ? 0.25 : 0.9;
+for (const t of D.tunnels) { const a = P(D.codes[t.a].c), b = P(D.codes[t.b].c), act = onRoute.has([t.a,t.b].sort().join("|"));
+  el("line", {x1:a[0], y1:a[1], x2:b[0], y2:b[1], stroke: act ? "#ca9e25" : t.closed ? "var(--closed)" : "var(--tunnel)", "stroke-width": act ? 10 : 6, "stroke-linecap":"round", opacity: act ? 1 : dimmed}, g); }
+for (const [u, v] of OUTSIDE) { if (!D.codes[u] || !D.codes[v]) continue; const a = P(D.codes[u].c), b = P(D.codes[v].c), act = onRoute.has([u,v].sort().join("|"));
+  el("line", {x1:a[0], y1:a[1], x2:b[0], y2:b[1], stroke: act ? "#007bff" : "var(--tunnel)", "stroke-width": act ? 8 : 4, "stroke-dasharray": act ? "10 6" : "6 6", opacity: act ? 1 : dimmed}, g); }
+
+// label placement helper: avoid other labels, nodes and stop markers
+const placed = [], obstacles = [];
+for (const c in D.codes) { const [x,y] = P(D.codes[c].c).map(Number); obstacles.push([x-10,y-10,x+10,y+10]); }
+const overlap = (a,b) => !(a[2]<b[0]||a[0]>b[2]||a[3]<b[1]||a[1]>b[3]);
+function placeLabel(x, y, text, size, color, offs, parent) {
+  const w = text.length * size * 0.62, h = size;
+  let best = null;
+  offs.forEach(([dx,dy,anchor], i) => {
+    const lx = anchor==="start" ? x+dx : anchor==="end" ? x+dx-w : x+dx-w/2, box = [lx, y+dy-h, lx+w, y+dy+2];
+    let sc = i * 0.5; for (const p of placed) if (overlap(p, box)) sc += 20; for (const o of obstacles) if (overlap(o, box)) sc += 8;
+    if (!best || sc < best.sc) best = {sc, dx, dy, anchor, box};
+  });
+  placed.push(best.box);
+  return el("text", {x:x+best.dx, y:y+best.dy, "text-anchor":best.anchor, class:"lbl", "font-size":size, fill:color}, parent, text);
+}
+
+// stops
+const ICON = { ion:["ION","var(--ion)"], go:["GO","var(--go)"], grt:["GRT","var(--grt)"], fedbus:["FED","var(--fed)"] };
+function badge(kind, x, y, parent) {
+  const [txt, col] = ICON[kind];
+  if (LOGOS[kind]) return el("image", {href:LOGOS[kind], x:x-16, y:y-11, width:32, height:22}, parent);
+  el("rect", {x:x-16, y:y-10, width:32, height:20, rx:6, fill: kind==="ion" ? "#fff" : col, stroke: col, "stroke-width": kind==="ion"?3:1.5}, parent);
+  el("text", {x, y:y+4.5, "text-anchor":"middle", "font-size":11, "font-weight":"bold", fill: kind==="ion" ? col : "#fff"}, parent, txt);
+}
+const stopLayer = el("g", {}, svg);
+D.stops = D.stops.filter(s => s.kind !== "fedbus" && (() => { const [x,y] = P(s.xy).map(Number); return x > 20 && x < W-20 && y > TOP+10 && y < H-LEG-10; })());
+{ // University of Waterloo Station: GO terminal + GRT bus platforms are one transit hub
+  const go = D.stops.find(s => s.kind==="go" && /University of Waterloo/.test(s.name)), grt = D.stops.find(s => s.kind==="grt" && s.name==="University of Waterloo Station");
+  if (go && grt) { D.stops = D.stops.filter(s => s !== go && s !== grt);
+    D.stops.push({ kind:"hub", kinds:["go","grt"], name:"University of Waterloo Station", xy:[(go.xy[0]+grt.xy[0])/2, (go.xy[1]+grt.xy[1])/2] }); }
+}
+for (const s of D.stops) { const [x,y] = P(s.xy).map(Number), w = s.kind==="hub" ? 36 : 17; obstacles.push([x-w,y-11,x+w,y+11]); }
+for (const s of D.stops) {
+  const [x,y] = P(s.xy).map(Number);
+  if (s.kind === "hub") {
+    el("rect", {x:x-40, y:y-14, width:80, height:28, rx:9, fill:"#fff", stroke:"#bbb", "stroke-width":1.5}, stopLayer);
+    badge("go", x-19, y, stopLayer); badge("grt", x+19, y, stopLayer);
+    placeLabel(x, y, "University of Waterloo Station", 12, "#333", [[46,4,"start"],[-46,4,"end"],[0,-20,"middle"],[0,31,"middle"]], stopLayer);
+    continue;
+  }
+  const col = ICON[s.kind][1];
+  badge(s.kind, x, y, stopLayer);
+  const nm = s.kind==="ion" ? s.name + " Station" : s.name.replace(/^U\.W\. - /,"").replace("University of Waterloo","UW").replace("Ring Rd. / U.W. - ","Ring Rd / ").replace("University Ave.","University Ave");
+  placeLabel(x, y, nm.replace(/\.$/,""), 11.5, col, [[20,4,"start"],[-20,4,"end"],[0,-15,"middle"],[0,26,"middle"]], stopLayer);
+}
+
+// buildings in the tunnel system
+const nodeLayer = el("g", {}, svg);
+for (const c in D.codes) { const [x,y] = P(D.codes[c].c);
+  el("circle", {cx:x, cy:y, r:8, fill:"#fff", stroke: D.codes[c].closed ? "#cc0000" : "#333", "stroke-width":3, opacity: !ROUTE.length || ROUTE.includes(c) ? 1 : 0.35}, nodeLayer); }
+for (const c in D.codes) { const [x,y] = P(D.codes[c].c).map(Number);
+  placeLabel(x, y, c, 15, D.codes[c].closed ? "#cc0000" : "#222", [[12,5,"start"],[-12,5,"end"],[0,-14,"middle"],[0,26,"middle"],[11,-8,"start"],[-11,-8,"end"],[11,18,"start"],[-11,18,"end"]], nodeLayer); }
+
+// legend
+const L = el("g", {transform:`translate(20, ${H - LEG + 18})`}, svg);
+el("rect", {x:0, y:0, width:W-40, height:LEG-36, rx:10, fill:"#fafafa", stroke:"#ddd"}, L);
+const items = [["tunnel","Tunnel / bridge"],["outside","Outdoor connection"],["closed","Closed"],["road","Main road"],["path","Main path"],["ion","ION light rail"],["s-ion","ION station"],["s-go","GO bus"],["s-grt","GRT bus"]];
+const cols = 5, cw = (W - 60) / cols;
+items.forEach(([t, label], i) => {
+  const ox = 14 + (i % cols) * cw, y = 26 + Math.floor(i / cols) * 32;
+  if (t==="tunnel") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--tunnel)","stroke-width":6},L);
+  if (t==="outside") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--tunnel)","stroke-width":4,"stroke-dasharray":"6 6"},L);
+  if (t==="closed") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--closed)","stroke-width":4},L);
+  if (t==="road") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"#ece8dd","stroke-width":10,"stroke-linecap":"round"},L);
+  if (t==="path") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"#e4ddcc","stroke-width":3.5,"stroke-linecap":"round"},L);
+  if (t==="ion") el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--ion)","stroke-width":6},L);
+  if (t==="rail") { el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--rail)","stroke-width":2},L); el("line",{x1:ox,y1:y,x2:ox+34,y2:y,stroke:"var(--rail)","stroke-width":7,"stroke-dasharray":"1.5 7"},L); }
+  if (t.startsWith("s-")) badge(t.slice(2), ox+17, y, L);
+  el("text", {x:ox+44, y:y+5, "font-size":13, fill:"#333"}, L, label);
+});
+el("text", {x:W-30, y:H-8, "text-anchor":"end", "font-size":10, fill:"#999"}, svg, "Map data © OpenStreetMap contributors (ODbL)");
+</script>
+</body>
+</html>

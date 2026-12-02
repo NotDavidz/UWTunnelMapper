@@ -1,0 +1,5 @@
+node_modules/
+# raw and intermediate OpenStreetMap downloads (regenerate with ./fetch-osm.sh && node build.js)
+data/campus.osm
+data/campus.json
+data/geo.json
