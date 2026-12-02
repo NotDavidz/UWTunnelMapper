@@ -7,7 +7,7 @@ UWTunnelMapper - A Pathfinder For the Uwaterloo Tunnel-Bridge System
 
 - **Real campus map.** Buildings, roads, footpaths and the ION line from OpenStreetMap. Drag to pan, scroll or pinch to zoom.
 - **Routes that follow real paths.** Tunnels and bridges join buildings directly. Outdoor sections follow the actual footpaths between building entrances, not straight lines.
-- **Weather-aware routing.** Routes use Dijkstra's algorithm over real distances. Outdoor sections cost more in bad weather (rain 1.8×, snow 2.2×, thunderstorm 3.5×, extreme heat 1.6×, extreme cold 2×, and 1.2× more at night), so routes move indoors when it's nasty out. Live weather comes from [Open-Meteo](https://open-meteo.com/). You can also pick a route preference: *Weather-aware*, *Stay inside* or *Shortest*.
+- **Weather-aware routing.** Routes use Dijkstra's algorithm over real distances. Outdoor sections cost a little more even in clear or cloudy weather (1.05×), and more in bad weather (rain 1.8×, snow 2.2×, thunderstorm 3.5×, extreme heat 1.6×, extreme cold 2×, and 1.2× more at night), so routes move indoors when it's nasty out. Live weather comes from [Open-Meteo](https://open-meteo.com/). You can also pick a route preference: *Weather-aware*, *Stay inside* or *Shortest*.
 - **Class schedule planning.** Paste your Quest class schedule, or upload it as a `.txt` or `.ics` file. The app then shows:
   - **Class to class:** the walk between each pair of back-to-back classes, with a warning when the walk is longer than the break.
   - **Connect all buildings:** the minimum spanning tree of the day's buildings, which is the smallest set of walks that links them all.

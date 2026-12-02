@@ -65,6 +65,27 @@ test("bad weather moves routes indoors (QNC → ESC)", () => {
   assert.ok(snowy.distance > sunny.distance);
 });
 
+test("nearby buildings get a direct walk instead of a detour through another building (DP → SCH)", () => {
+  for (const w of ["clear", "rain", "snow"]) {
+    const r = route("DP", "SCH", "weather", { weather: w, time: "day" });
+    assert.deepEqual(r.path, ["DP", "SCH"], w);
+  }
+});
+
+test("an outdoor walk through a building's centre is only used when it beats the direct walk", () => {
+  const model = R.costModel("weather", clearDay);
+  for (const a of open) for (const b of open) {
+    const r = a !== b && route(a, b);
+    if (!r) continue;
+    for (let i = 1; i < r.legs.length; i++) {
+      const [x, y] = [r.legs[i - 1], r.legs[i]];
+      if (x.kind !== "outdoor" || y.kind !== "outdoor") continue;
+      const direct = graph.edges.find(e => e.kind === "outdoor" && net.key(e.a, e.b) === net.key(x.from, y.to));
+      if (direct) assert.ok(R.weightOf(direct, model) >= R.weightOf(x, model) + R.weightOf(y, model) - 1e-6, `${a} → ${b} via ${x.to}`);
+    }
+  }
+});
+
 test("outdoor distance never increases as the weather gets worse", () => {
   const order = ["clear", "cloudy", "heat", "rain", "snow", "thunderstorm"];
   for (const a of open) for (const b of open) {

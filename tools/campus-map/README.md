@@ -26,7 +26,14 @@ Pipeline:
 1. `src/osm2json.js` converts the raw OpenStreetMap XML.
 2. `src/extract.js` matches the app's building codes.
 3. `src/realdata.js` produces the roads, main paths, transit stops, tunnels and cleaned outlines.
-4. `src/outdoor.js` routes outdoor walks along the footpath network (footways, sidewalks, crossings, steps, campus service roads). Each walk goes from a building's centre to its best mapped entrance, along the footpaths, then into the other building. Every building gets walks to its four nearest neighbours, plus the four outdoor links from the original map. Walks that pass through a third building's entrance are dropped, because routing combines the two shorter walks itself.
+4. `src/outdoor.js` builds the outdoor walking network and routes walks between buildings on it:
+   - **What counts as walkable:** footways, sidewalks, crossings, paths, steps, cycleways and plazas. Plazas can be crossed directly, not just walked around. Roads such as Ring Road stay in the network so it stays joined up, but cost 1.6× so sidewalks are preferred. Steps cost 1.25×.
+   - **What is left out:** indoor or upper-level corridors, enclosed bridges, parking aisles, private or `access=no` ways, informal or grass desire paths, and any path segment that runs through a building footprint. Footprints raised off the ground, such as skywalks, don't count. Where a dropped corridor meets a wall, its outdoor end is kept as a doorway.
+   - **Doors:** mapped entrances (not emergency exits), plus path dead-ends that stop at a wall. A door only joins a path if the link doesn't cut through a building.
+   - **Gaps and islands:** small mapping gaps (up to 6 m) are closed, and only the main connected network is kept.
+   - **Walks:** every pair of nearby buildings gets its own direct walk, up to 650 m, so routes never detour through a third building's centre.
+
+   Pass a 4th argument (`node src/outdoor.js data/campus.json data/geo.json data/campus-map.json data/walk-debug.json`) to write the kept and dropped ways and the doors for inspection.
 5. `map-template.html` draws the standalone map, and `build.js` copies the data into `app/campus-data.js` for the app.
 
 Building-code notes:

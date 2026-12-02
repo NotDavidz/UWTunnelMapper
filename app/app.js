@@ -9,6 +9,7 @@
 
   const data = window.CAMPUS_DATA, net = window.UWNetwork, W = window.UWWeather, R = window.UWRouting, S = window.UWSchedule;
   const graph = R.createGraph(data, net);
+  const NICE_FACTOR = 1.1;                                 // at or below this outdoor weight, it counts as good walking weather
   const nameOf = c => (data.codes[c] && data.codes[c].name) || c;
   const query = new URLSearchParams(location.search);
 
@@ -50,9 +51,9 @@
       : state.live ? "Live weather from Open-Meteo. Click to set conditions by hand."
       : "Live weather is unavailable; using clear weather and your clock. Click to set conditions by hand.";
     const f = W.outdoorFactor(c);
-    $("#wx-explain").textContent = f > 1.01
+    $("#wx-explain").textContent = f > NICE_FACTOR
       ? `Weather-aware routes count each metre outdoors as ${f}× a metre inside, so they stay in the tunnels unless going out saves a lot.`
-      : "Good walking weather: weather-aware routes go outside whenever it is shorter.";
+      : `Good walking weather: outdoor metres count only ${f}×, so weather-aware routes go outside when it is clearly shorter.`;
     rerender();
   }
 
@@ -156,9 +157,10 @@
     const shortest = R.route(graph, a, b, R.costModel("shortest"));
     const factor = model.outdoorFactor;
     let note = "";
-    if (state.mode === "weather" && factor > 1.01 && shortest && shortest.distance < r.distance) {
-      note = `Shortest walk is ${fmtM(shortest.distance)} with ${fmtM(shortest.outdoorDistance)} outdoors. This route is ${fmtM(r.distance - shortest.distance)} longer to keep you out of the ${esc(W.LABEL[state.conditions.weather].toLowerCase())}.`;
-    } else if (state.mode === "weather" && factor <= 1.01 && r.outdoorDistance > 0) {
+    if (state.mode === "weather" && shortest && shortest.distance < r.distance) {
+      const why = factor > NICE_FACTOR ? `to keep you inside (${esc(W.describe(state.conditions).toLowerCase())})` : "but keeps you inside";
+      note = `Shortest walk is ${fmtM(shortest.distance)} with ${fmtM(shortest.outdoorDistance)} outdoors. This route is ${fmtM(r.distance - shortest.distance)} longer ${why}.`;
+    } else if (state.mode === "weather" && factor <= NICE_FACTOR && r.outdoorDistance > 0) {
       note = "Nice out, so this route takes the outdoor shortcut. Pick “Stay inside” to avoid it.";
     } else if (state.mode === "indoor" && r.outdoorDistance > 0) {
       note = "There is no fully indoor way between these buildings, so this route goes outside as little as it can.";

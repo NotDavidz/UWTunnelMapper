@@ -30,6 +30,32 @@ test("walking length is at least the straight-line distance and matches the draw
   }
 });
 
+test("every open building has outdoor walks", () => {
+  for (const c of net.CODES) {
+    if (net.isBuildingClosed(c)) continue;
+    assert.ok(data.outdoor.some(e => e.a === c || e.b === c), c);
+  }
+});
+
+test("outdoor walks never cut through another tunnel building", () => {
+  const inPoly = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+  const edgeDist = (p, poly) => { let m = Infinity; for (let i = 0; i < poly.length - 1; i++) { const a = poly[i], b = poly[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)); m = Math.min(m, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)); } return m; };
+  const tunnelBuildings = data.buildings.filter(b => b.code);
+  for (const e of data.outdoor) {
+    const walk = e.pts.slice(1, -1);                       // drop the indoor stubs from each building's centre
+    for (let i = 0; i < walk.length - 1; i++) {
+      for (let s = 1; s < 10; s++) {
+        const p = [walk[i][0] + (walk[i + 1][0] - walk[i][0]) * s / 10, walk[i][1] + (walk[i + 1][1] - walk[i][1]) * s / 10];
+        for (const b of tunnelBuildings) {
+          if (b.code === e.a || b.code === e.b) continue;
+          // the drawn line is simplified by 1.5 m, so only count points well inside the outline
+          assert.ok(!(inPoly(p, b.poly) && edgeDist(p, b.poly) > 3), `${e.a}-${e.b} cuts through ${b.code}`);
+        }
+      }
+    }
+  }
+});
+
 test("no outdoor link touches a closed building", () => {
   for (const e of data.outdoor) assert.ok(!net.isBuildingClosed(e.a) && !net.isBuildingClosed(e.b), `${e.a}-${e.b}`);
 });

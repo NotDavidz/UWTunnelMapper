@@ -3,3 +3,4 @@ node_modules/
 data/campus.osm
 data/campus.json
 data/geo.json
+data/walk-debug.json

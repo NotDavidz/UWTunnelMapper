@@ -14,7 +14,7 @@
   const NIGHT_ICON = { clear: "🌙", cloudy: "☁️" };
 
   // How many metres of indoor walking one metre outdoors is worth.
-  const OUTDOOR_FACTOR = { clear: 1.0, cloudy: 1.05, rain: 1.8, snow: 2.2, thunderstorm: 3.5, heat: 1.6, cold: 2.0 };
+  const OUTDOOR_FACTOR = { clear: 1.05, cloudy: 1.05, rain: 1.8, snow: 2.2, thunderstorm: 3.5, heat: 1.6, cold: 2.0 };
   const NIGHT_FACTOR = 1.2;          // dark paths are slower and less pleasant
   const HEAT_C = 30, COLD_C = -20;  // "feels like" thresholds for extreme heat / cold
 

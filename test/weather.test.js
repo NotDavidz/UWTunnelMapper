@@ -22,9 +22,10 @@ test("clock fallback for day and night", () => {
   assert.equal(W.timeFromClock(new Date(2026, 0, 5, 6, 59)), "night");
 });
 
-test("outdoor factor is 1 in clear daylight and grows with worse weather and at night", () => {
-  assert.equal(W.outdoorFactor({ weather: "clear", time: "day" }), 1);
-  const order = ["clear", "cloudy", "heat", "rain", "snow", "thunderstorm"];
+test("outdoor factor is a light 1.05 in clear or cloudy daylight and grows with worse weather and at night", () => {
+  assert.equal(W.outdoorFactor({ weather: "clear", time: "day" }), 1.05);
+  assert.equal(W.outdoorFactor({ weather: "cloudy", time: "day" }), 1.05);
+  const order = ["cloudy", "heat", "rain", "snow", "thunderstorm"];
   for (let i = 1; i < order.length; i++) {
     assert.ok(W.outdoorFactor({ weather: order[i] }) > W.outdoorFactor({ weather: order[i - 1] }), order[i]);
   }
@@ -33,7 +34,7 @@ test("outdoor factor is 1 in clear daylight and grows with worse weather and at 
 
 test("unknown values fall back safely", () => {
   assert.deepEqual(W.normalize({ weather: "tornado", time: "noon" }), { weather: "clear", time: "day" });
-  assert.equal(W.outdoorFactor(undefined), 1);
+  assert.equal(W.outdoorFactor(undefined), 1.05);
 });
 
 test("conditions can be set from the URL for testing", () => {
