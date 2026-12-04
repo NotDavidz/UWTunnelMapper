@@ -3,11 +3,12 @@
   "private": true,
   "description": "Pathfinder for the University of Waterloo tunnel and bridge system",
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node tools/stamp-assets.js --check && node --test \"test/*.test.js\"",
     "test:ui": "node test/ui.e2e.js",
     "test:phone": "node test/phone.e2e.js",
     "icons": "node tools/make-icons.js",
-    "build:map": "node tools/campus-map/build.js"
+    "build:map": "node tools/campus-map/build.js",
+    "stamp": "node tools/stamp-assets.js"
   },
   "devDependencies": {
     "d3": "7.9.0",

@@ -106,18 +106,18 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.waitForSelector(".route-card");
   check("route appears without pressing a button", true);
   check("the full path opens out of the status bar", (await page.$eval("#statusbar", e => e.dataset.expanded)) === "true" && await page.isVisible("#statusbar .route-card"));
-  const clearPill = await page.textContent(".route-card .pill");
-  check("clear weather RCH → MC goes outside once", /outdoors · out once/.test(clearPill), clearPill);
+  const clearPill = await page.textContent(".route-card .route-facts");
+  check("clear weather RCH → MC goes outside", /[0-9]+ m outside/.test(clearPill), clearPill);
   check("outdoor leg is drawn along footpaths", await page.$$eval(".route-leg.route-outdoor", ps => ps.some(p => (p.getAttribute("d").match(/L/g) || []).length > 3)));
   check("walking inside to the door is drawn as indoors", (await page.$$(".route-leg.route-inside")).length === 2);
-  check("steps say when to go out and back in", /Go outside, walk .* then back in/.test(await page.textContent(".route-card .steps")));
+  check("the path says when to go out and back in", /Walk outside · [0-9]+ m.*out the door, then back in/.test(await page.textContent(".route-card .steps")));
   check("status bar shows just the next step", /Walk outside: RCH → MC/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
   await page.evaluate(() => UWApp.setConditions({ weather: "snow" }));
-  const snowPill = await page.textContent(".route-card .pill");
-  const metres = t => /All indoors/.test(t) ? 0 : parseInt(t);
+  const snowPill = await page.textContent(".route-card .route-facts");
+  const metres = t => { const m = t.match(/([0-9]+) m outside/); return m ? +m[1] : 0; };   // outdoor metres from the summary
   check("snow keeps RCH → MC mostly indoors", metres(snowPill) < 60 && metres(snowPill) < metres(clearPill), snowPill);
   await page.evaluate(() => UWApp.setConditions({ weather: "thunderstorm" }));
-  check("a thunderstorm keeps RCH → MC fully indoors", /All indoors/.test(await page.textContent(".route-card .pill")));
+  check("a thunderstorm keeps RCH → MC fully indoors", /all indoors/.test(await page.textContent(".route-card .route-facts")));
   await page.click("#sb-expand");
   await page.waitForTimeout(400);
   check("the chevron folds the path away and keeps the route on the map", (await page.$eval("#statusbar", e => e.dataset.expanded)) !== "true" && !(await page.isVisible(".route-card")) && (await page.$$(".route-leg")).length > 0, await page.evaluate(() => JSON.stringify({ panel: document.querySelector("#panel").dataset.open, exp: document.querySelector("#statusbar").dataset.expanded, card: !!document.querySelector(".route-card"), legs: document.querySelectorAll(".route-leg").length, start: document.querySelector("#start").value })));
@@ -125,9 +125,9 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("tapping the status bar opens the path again", (await page.$eval("#statusbar", e => e.dataset.expanded)) === "true");
 
   // route preference slider: three stops, by keyboard or by tapping along it
-  const pill = () => page.textContent(".route-card .pill");
+  const pill = () => page.textContent(".route-card .route-facts");
   await page.focus("#mode-slider"); await page.keyboard.press("ArrowLeft");
-  check("slider left is Stay inside", (await page.evaluate(() => UWApp.state.mode)) === "indoor" && /All indoors/.test(await pill()));
+  check("slider left is Stay inside", (await page.evaluate(() => UWApp.state.mode)) === "indoor" && /all indoors/.test(await pill()));
   const sbox = await page.$eval(".mode-slider", e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
   await page.mouse.click(sbox.x + sbox.w * 0.9, sbox.y + sbox.h / 2);
   check("tapping the right end picks Shortest", (await page.evaluate(() => UWApp.state.mode)) === "shortest" && (await page.$eval("#mode-slider", e => e.getAttribute("aria-valuetext"))) === "Shortest walk");
@@ -201,7 +201,7 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.click("#locate-btn");
   await page.waitForFunction(() => document.querySelector("#statusbar").dataset.kind === "step", null, { timeout: 5000 }).catch(() => {});
   check("location dot appears on the map", !!(await page.$(".me-dot")));
-  check("status bar gives the next step", /QNC → B2 tunnel/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
+  check("status bar gives the next step", /QNC → B2 [(]indoors[)]/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
   const [qx, qy] = await pos("QNC"), [bx, by] = await pos("B2");
   await gps([qx + (bx - qx) * 0.5, qy + (by - qy) * 0.5]);
   check("halfway, it counts down the metres", /[0-9]+ m left/.test(await page.textContent("#sb-sub")), await page.textContent("#sb-sub"));

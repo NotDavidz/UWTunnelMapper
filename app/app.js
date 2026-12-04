@@ -217,15 +217,17 @@
     } else if (state.mode === "indoor" && r.outdoorDistance > 0) {
       note = "There is no fully indoor way between these places, so this route goes outside as little as it can.";
     }
+    // summary, one line of reasoning, then the path as a timeline
+    const facts = [fmtM(r.distance), r.outdoorDistance ? `${fmtM(r.outdoorDistance)} outside` : "all indoors",
+      r.floorsClimbed ? `${r.floorsClimbed} floor${r.floorsClimbed === 1 ? "" : "s"} of stairs` : ""].filter(Boolean);
     out.innerHTML = `
       <div class="card route-card">
         <div class="route-head">
-          <div><span class="big">${r.minutes} min</span> <span class="muted">· ${fmtM(r.distance)}</span></div>
-          <span class="pill ${r.outdoorDistance ? "pill-out" : "pill-in"}">${r.outdoorDistance
-            ? `${fmtM(r.outdoorDistance)} outdoors · ${r.timesOutside === 1 ? "out once" : `out ${r.timesOutside}×`}` : "All indoors"}</span>
+          <span class="big">${r.minutes} min</span>
+          <span class="route-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}</span>
         </div>
         ${note ? `<p class="note">${note}</p>` : ""}
-        <ol class="steps">${stepsHtml(r)}</ol>
+        <ol class="steps path">${stepsHtml(r)}</ol>
       </div>`;
     for (const li of out.querySelectorAll(".step[data-from]")) {
       const on = () => map.highlightLeg(li.dataset.from, li.dataset.to), off = () => map.highlightLeg(null, null);
@@ -236,31 +238,39 @@
     if (!quiet && !phone.matches) expandStatus(true);         // on a computer the full path opens straight away
   }
 
-  // step-by-step list: buildings, the walk or tunnel between them, and any stairs on the way
+  // The path as a timeline: one row per building (code, then its name on one line) and, between them, one
+  // row per move (tunnel, bridge, outside, stairs) with an icon and its distance.
   function stepsHtml(r) {
     const climbs = [...r.climbs];
+    const stop = (code, cls, note) => `
+      <li class="step path-stop${cls}"><span class="path-mark" aria-hidden="true"></span>
+        <span class="path-text"><b>${esc(code)}</b><span class="path-name">${esc(note || nameOf(code))}</span></span></li>`;
+    const move = (cls, icon, main, extra, attrs = "") => `
+      <li class="step path-move ${cls}"${attrs}><span class="path-mark" aria-hidden="true"></span>
+        <span class="path-text"><span class="path-ico" aria-hidden="true">${icon}</span><span class="path-how">${main}</span>${extra ? `<span class="path-extra">${extra}</span>` : ""}</span></li>`;
     const stairsAt = code => {
       const i = climbs.findIndex(c => c.code === code);
       if (i < 0) return "";
       const c = climbs.splice(i, 1)[0], n = Math.abs(c.to - c.from);
-      return `<li class="step step-stairs"><span class="step-line"></span><span class="step-how">Stairs ${c.to > c.from ? "up" : "down"} ${n} floor${n === 1 ? "" : "s"}: ${floorName(c.from)} to ${floorName(c.to)}</span></li>`;
+      return move("step-stairs", c.to > c.from ? "⬆" : "⬇", `Stairs ${c.to > c.from ? "up" : "down"} ${n} floor${n === 1 ? "" : "s"}`, `${floorName(c.from)} to ${floorName(c.to)}`);
     };
-    const stop = (code, cls, extra) => `<li class="step"><span class="step-dot${cls}"></span><b>${esc(code)}</b> <span class="muted">${extra || esc(nameOf(code))}</span></li>`;
-    let html = stop(r.start, " dot-start");
+    let html = stop(r.start, " path-start");
     r.legs.forEach((l, i) => {
-      const prevOut = i > 0 && r.legs[i - 1].kind === "outdoor", nextOut = r.legs[i + 1] && r.legs[i + 1].kind === "outdoor";
+      const nextOut = r.legs[i + 1] && r.legs[i + 1].kind === "outdoor";
       html += stairsAt(l.from);
-      let how;
+      const attrs = ` tabindex="0" data-from="${l.from}" data-to="${l.to}"`;
       if (l.kind === "outdoor") {
-        const intoStop = graph.isPlace(l.to), fromStop = graph.isPlace(l.from);
-        how = `${prevOut || fromStop ? "Walk outside" : "Go outside, walk"} ${fmtM(l.walk)}${nextOut || intoStop ? "" : ", then back in"}`;
+        const intoStop = graph.isPlace(l.to), fromStop = graph.isPlace(l.from), prevOut = i > 0 && r.legs[i - 1].kind === "outdoor";
+        const extra = [prevOut || fromStop ? "" : "out the door", nextOut || intoStop ? "" : "then back in"].filter(Boolean).join(", ");
+        html += move("step-outdoor", "🚶", `Walk outside · ${fmtM(l.walk)}`, extra, attrs);
       } else {
-        const floors = l.fromFloor != null && l.toFloor != null ? ` · ${floorName(l.fromFloor)} to ${floorName(l.toFloor)}` : "";
-        how = `${floors ? "Bridge / tunnel" : "Tunnel / bridge"} · ${fmtM(l.len)}${floors}`;
+        const known = l.fromFloor != null && l.toFloor != null;
+        const kind = known && Math.max(l.fromFloor, l.toFloor) >= 2 ? "Bridge" : "Tunnel";
+        html += move("step-tunnel", known && kind === "Bridge" ? "🌉" : known ? "🚇" : "🏛", `${known ? kind : "Indoors"} · ${fmtM(l.len)}`,
+          known ? `${floorName(l.fromFloor)} to ${floorName(l.toFloor)}` : "", attrs);
       }
-      html += `<li class="step step-${l.kind}" tabindex="0" data-from="${l.from}" data-to="${l.to}"><span class="step-line"></span><span class="step-how">${how}</span></li>`;
       const passing = l.kind === "outdoor" && nextOut;
-      html += stop(l.to, l.to === r.end ? " dot-end" : "", passing ? (graph.isPlace(l.to) ? "walk past the stop" : "walk past, or through the ground floor") : "");
+      html += stop(l.to, l.to === r.end ? " path-end" : "", passing ? (graph.isPlace(l.to) ? "walk past the stop" : "walk past, or through the ground floor") : "");
     });
     return html;
   }
@@ -502,7 +512,7 @@
       sub = dist;
     } else {
       const known = leg.fromFloor != null && leg.toFloor != null;
-      title = `${leg.from} → ${leg.to} ${known && Math.max(leg.fromFloor, leg.toFloor) >= 2 ? "bridge" : "tunnel"}`;
+      title = `${leg.from} → ${leg.to} ${!known ? "(indoors)" : Math.max(leg.fromFloor, leg.toFloor) >= 2 ? "bridge" : "tunnel"}`;
       sub = known ? `${cap(floorName(leg.fromFloor))} → ${floorName(leg.toFloor)}${left != null ? " · " + dist : ""}` : dist;
     }
     return { title, sub: stairs ? `${stairs} · ${sub}` : sub };
@@ -524,7 +534,7 @@
     if (r) {
       // only the next thing to do; the full path is one tap away
       const s = r.legs.length ? nextStep(r, 0) : { title: `You're at ${r.end}`, sub: nameOf(r.end) };
-      return setStatus({ kind: "route", icon: r.legs[0] && r.legs[0].kind === "outdoor" ? "🚶" : "🚇", title: s.title, sub: s.sub, main: openSteps });
+      return setStatus({ kind: "route", icon: r.legs[0] && r.legs[0].kind === "outdoor" ? "🚶" : "🏛", title: s.title, sub: s.sub, main: openSteps });
     }
     if (state.locError && !loc) return setStatus({ kind: "error", icon: "📍", title: watchId != null ? "Finding you…" : "Couldn't get your location", sub: state.locError });
     const nc = nextClass();
@@ -614,7 +624,15 @@
 
   // ------------------------------------------------------------------ offline support
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    // If an older version of the app was running this page (an installed app, or a phone that kept old
+    // files), reload once when the new service worker takes over, so every file comes from the same version.
+    const hadOldWorker = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadOldWorker && !reloaded) { reloaded = true; location.reload(); }
+    });
+    addEventListener("load", () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+      .then(reg => reg.update()).catch(() => {}));
   }
 
   // ------------------------------------------------------------------ start

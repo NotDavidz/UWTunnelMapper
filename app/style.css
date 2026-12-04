@@ -500,3 +500,31 @@ body.legacy .wx-chip { display: none; }
   .panel, .panel[data-open="true"], .statusbar { transition: none; }
   .me-halo, .sb-locate.searching svg { animation: none; }
 }
+
+/* ------------------------------------------------------------------ the full path: summary, then a timeline */
+.route-card .route-head { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+.route-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.route-facts span { font-size: 12.5px; font-weight: 600; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.route-card .note { margin: 10px 0 2px; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12.5px; line-height: 1.45; }
+.path { list-style: none; margin: 12px 0 0; padding: 0; }
+.path li.step { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; align-items: stretch; padding: 0; }
+.path .path-mark { position: relative; }
+.path-stop .path-mark::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  border-radius: 50%; background: var(--surface); border: 3px solid var(--route); box-sizing: border-box;
+}
+.path-start .path-mark::before { background: var(--good); border-color: var(--good); }
+.path-end .path-mark::before { background: var(--bad); border-color: var(--bad); }
+.path-move .path-mark::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--route); }
+.path .step-outdoor .path-mark::before { background: repeating-linear-gradient(var(--outdoor) 0 6px, transparent 6px 10px); }
+.path .step-stairs .path-mark::before { background: var(--muted); }
+.path-stop .path-text { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 0; }
+.path-stop b { font-size: 15px; flex: none; }
+.path-name { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.path-move .path-text { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; row-gap: 2px; padding: 8px 0; min-height: 44px; font-size: 13.5px; }
+.path-ico { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-size: 14px; flex: none; }
+.path-how { font-weight: 700; }
+.path .step-outdoor .path-how { color: var(--outdoor); }
+.path-extra { color: var(--muted); font-size: 12.5px; }
+.path .step[data-from] { padding: 0; border-radius: 8px; cursor: default; outline: none; }
+.path .step[data-from]:hover, .path .step[data-from]:focus-visible { background: var(--surface-2); }
