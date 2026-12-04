@@ -79,36 +79,81 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("weather menu switches to rain", b.weather === "rain");
   await page.keyboard.press("Escape");
 
-  // ---- directions
+  // ---- a clean start: just the From / To fields over the map, and the status bar
   await page.goto(`${base}?weather=clear&time=day`);
+  check("no panel until there is something to show", (await page.$eval("#panel", e => e.dataset.open)) === "false" && !(await page.isVisible("#tab-route .segmented")));
+  check("search fields are on the map", await page.isVisible("#start") && await page.isVisible("#end"));
+  check("status bar is on screen and says what to do", await page.isVisible("#statusbar") && /Pick two buildings/.test(await page.textContent("#sb-title")));
+
+  // ---- boot-up: the network grows from the middle of campus
+  await page.goto(`${base}?weather=clear&time=day`);
+  await page.waitForTimeout(150);
+  const early = await page.evaluate(() => ({ booting: document.querySelector("#map").classList.contains("booting"), grown: document.querySelectorAll(".node.grown").length, total: document.querySelectorAll(".node").length }));
+  check("boot animation starts with only the middle of campus", early.booting && early.grown > 0 && early.grown < early.total / 2, JSON.stringify(early));
+  await page.waitForFunction(() => document.querySelector("#map").classList.contains("booted"), null, { timeout: 6000 }).catch(() => {});
+  const late = await page.evaluate(() => ({ booting: document.querySelector("#map").classList.contains("booting"), hidden: [...document.querySelectorAll(".node")].filter(n => getComputedStyle(n).opacity !== "1").length }));
+  check("boot animation finishes with every building shown", !late.booting && late.hidden === 0, JSON.stringify(late));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  check("reduced motion skips the boot animation", !(await page.evaluate(() => document.querySelector("#map").classList.contains("booting"))));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  // ---- directions: the route appears as soon as both fields are filled, and the panel pops up
+  await page.goto(`${base}?weather=clear&time=day&noanim=1`);
   await page.fill("#start", "rch");
   await page.fill("#end", "mc");
-  check("Find route enables while typing", !(await page.$eval("#find", e => e.disabled)));
-  await page.press("#end", "Enter");
   await page.waitForSelector(".route-card");
+  check("route appears without pressing a button", true);
+  check("the panel pops up with the route", (await page.$eval("#panel", e => e.dataset.open)) === "true" && await page.isVisible(".route-card"));
   const clearPill = await page.textContent(".route-card .pill");
   check("clear weather RCH → MC goes outside once", /outdoors · out once/.test(clearPill), clearPill);
   check("outdoor leg is drawn along footpaths", await page.$$eval(".route-leg.route-outdoor", ps => ps.some(p => (p.getAttribute("d").match(/L/g) || []).length > 3)));
   check("walking inside to the door is drawn as indoors", (await page.$$(".route-leg.route-inside")).length === 2);
   check("steps say when to go out and back in", /Go outside, walk .* then back in/.test(await page.textContent(".route-card .steps")));
+  check("status bar shows the trip", /min to MC/.test(await page.textContent("#sb-title")));
   await page.evaluate(() => UWApp.setConditions({ weather: "snow" }));
   const snowPill = await page.textContent(".route-card .pill");
   const metres = t => /All indoors/.test(t) ? 0 : parseInt(t);
   check("snow keeps RCH → MC mostly indoors", metres(snowPill) < 60 && metres(snowPill) < metres(clearPill), snowPill);
   await page.evaluate(() => UWApp.setConditions({ weather: "thunderstorm" }));
   check("a thunderstorm keeps RCH → MC fully indoors", /All indoors/.test(await page.textContent(".route-card .pill")));
-  await page.goto(`${base}?weather=clear&time=day&from=CPH&to=PAC`);
+  await page.click("#panel-close");
+  check("closing the panel keeps the route on the map", (await page.$eval("#panel", e => e.dataset.open)) === "false" && (await page.$$(".route-leg")).length > 0);
+  await page.click("#sb-action");
+  check("Steps in the status bar opens the panel again", (await page.$eval("#panel", e => e.dataset.open)) === "true");
+  await page.goto(`${base}?weather=clear&time=day&from=CPH&to=PAC&noanim=1`);
   await page.waitForSelector(".route-card .note");
   check("note explains fewer trips outside, not \"keeps you inside\"", /goes outside twice.*goes outside once/.test(await page.textContent(".route-card .note")), await page.textContent(".route-card .note"));
-  await page.goto(`${base}?weather=snow&time=day&from=RCH&to=MC`);
+  await page.goto(`${base}?weather=snow&time=day&from=RCH&to=MC&noanim=1`);
   check("route is in the URL for sharing", /from=RCH&to=MC/.test(page.url()), page.url());
 
+  // bridges with known floors
+  check("the MC-QNC bridge is tagged with its floors", (await page.$$eval(".floor-tag text", ts => ts.map(t => t.textContent))).includes("3·2"));
+  await page.goto(`${base}?weather=snow&time=day&from=SLC&to=QNC&mode=indoor&noanim=1`);
+  await page.waitForSelector(".route-card");
+  const steps = await page.textContent(".route-card .steps");
+  check("route over the MC-QNC bridge names its floors", /3rd floor to 2nd floor/.test(steps), steps);
+
+  // stops are places too
+  await page.goto(`${base}?weather=clear&time=day&noanim=1`);
+  await page.fill("#start", "MC");
+  await page.fill("#end", "ion");
+  await page.waitForSelector(".route-card");
+  check("you can route to a transit stop", /ION/.test(await page.textContent(".route-card .steps")) && /min to ION/.test(await page.textContent("#sb-title")));
+  check("the stop is marked as the destination", !!(await page.$('.stop.is-end[data-code="ION"]')));
+  await page.click("#panel-close");
+  await page.click(".field-clear[data-for='start']");
+  await page.click("#zoom-fit"); await page.waitForTimeout(500);
+  await page.click('.stop[data-code="UWS"]', { force: true });
+  check("tapping a stop fills a field", (await page.inputValue("#start")) === "UWS", await page.inputValue("#start"));
+
+  // errors in the fields
   await page.fill("#start", "XYZ");
-  check("unknown building shows a message", /Not a building/.test(await page.textContent("#start-msg")));
+  check("unknown place shows a message", /not a building or stop/.test(await page.textContent("#field-msg")));
   await page.fill("#start", "M4");
-  check("closed building shows a message", /closed/.test(await page.textContent("#start-msg")));
-  check("closed start disables Find route", await page.$eval("#find", e => e.disabled));
-  await page.keyboard.press("Escape");
+  check("closed building shows a message", /closed/.test(await page.textContent("#field-msg")));
+  await page.click(".field-clear[data-for='start']");
+  await page.click(".field-clear[data-for='end']");
 
   // clicking the map fills From, then To, and routes (show the whole campus first so no node sits under the controls)
   await page.click("#zoom-fit");
@@ -117,10 +162,52 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.click('.node[data-code="DC"]', { force: true });
   check("map clicks fill From and To", (await page.inputValue("#start")) === "MC" && (await page.inputValue("#end")) === "DC");
   check("map clicks find the route", !!(await page.$(".route-card")));
+  await page.keyboard.press("Escape");
+  check("Escape closes the panel first", (await page.$eval("#panel", e => e.dataset.open)) === "false" && (await page.$$(".route-leg")).length > 0);
+  await page.keyboard.press("Escape");
+  check("then Escape clears the route", (await page.$$(".route-leg")).length === 0 && !(await page.inputValue("#start")));
   check("no alert dialogs anywhere", dialogs.length === 0, dialogs.join(" | "));
 
+  // ---- where am I: the status bar guides you along the route (GPS is simulated)
+  await ctx.grantPermissions(["geolocation"], { origin: base });
+  const gps = async (xy, accuracy = 8) => {
+    const ll = await page.evaluate(p => UWLocate.toLatLon(p, CAMPUS_DATA.projection), xy);
+    await ctx.setGeolocation({ latitude: ll.lat, longitude: ll.lon, accuracy });
+    await page.waitForTimeout(400);
+  };
+  await page.goto(`${base}?weather=snow&time=day&from=QNC&to=B1&noanim=1`);
+  await page.waitForSelector(".route-card");
+  const pos = c => page.evaluate(code => UWApp.graph.pos(code), c);
+  await gps(await pos("QNC"));
+  await page.click("#locate-btn");
+  await page.waitForFunction(() => document.querySelector("#statusbar").dataset.kind === "step", null, { timeout: 5000 }).catch(() => {});
+  check("location dot appears on the map", !!(await page.$(".me-dot")));
+  check("status bar gives the next step", /Tunnel to B2/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
+  const [qx, qy] = await pos("QNC"), [bx, by] = await pos("B2");
+  await gps([qx + (bx - qx) * 0.5, qy + (by - qy) * 0.5]);
+  check("halfway, it counts down the metres", /m to B2/.test(await page.textContent("#sb-sub")), await page.textContent("#sb-sub"));
+  await gps(await pos("B1"));
+  check("at the end it says you've arrived", /You're at B1/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
+  await gps([qx - 400, qy - 300]);
+  check("far from the route it offers to reroute", /off the route/.test(await page.textContent("#sb-title")) && /Reroute from/.test(await page.textContent("#sb-action")),
+    await page.textContent("#sb-title"));
+  await page.click("#sb-action");
+  await page.waitForTimeout(400);
+  check("Reroute plans from where you are", (await page.inputValue("#end")) === "B1" && (await page.inputValue("#start")) !== "QNC");
+  await page.click(".field-clear[data-for='end']");
+  await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+  await gps(await pos("DC"));
+  check("with no route it says where you are", /You're (in|near) DC/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
+  await page.click("#sb-action");
+  check("Start here fills From", (await page.inputValue("#start")) === "DC");
+  await page.click("#locate-btn");
+  check("the location button turns it off again", !(await page.$(".me-dot")) && (await page.$eval("#locate-btn", e => e.getAttribute("aria-pressed"))) === "false");
+  await ctx.clearPermissions();
+
   // ---- schedule
-  await page.click("#tab-btn-schedule");
+  await page.goto(`${base}?weather=clear&time=day&noanim=1`);
+  await page.click("#classes-btn");
+  check("My classes opens the panel", (await page.$eval("#panel", e => e.dataset.open)) === "true" && await page.isVisible("#schedule-sample"));
   await page.click("#schedule-sample");
   await page.click('.chip[data-day="W"]');
   const timeline = await page.textContent(".timeline");
@@ -134,12 +221,12 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.reload();
   check("the sample is not saved", !(await page.textContent("#schedule-result")).trim());
   // pasting a schedule saves it in this browser
-  await page.click("#tab-btn-schedule");
+  await page.click("#classes-btn");
   await page.fill("#schedule-text", await page.evaluate(() => window.UW_SAMPLE_SCHEDULE));
   await page.click("#schedule-read");
   await page.reload();
   check("schedule is remembered in this browser", /Winter 2026/.test(await page.textContent("#schedule-result")));
-  await page.click("#tab-btn-schedule");
+  await page.click("#classes-btn");
   await page.click("#sched-forget");
   await page.reload();
   check("Forget clears the saved schedule", !(await page.textContent("#schedule-result")).trim());

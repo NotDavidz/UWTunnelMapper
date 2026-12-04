@@ -1,10 +1,10 @@
 // Service worker: lets the app open offline once it has been visited.
 // Network first (so updates show up straight away), falling back to the cached copy when offline.
-const CACHE = "uwtm-v1";
+const CACHE = "uwtm-v2";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest",
-  "app/style.css", "app/campus-data.js", "app/network.js", "app/weather.js", "app/routing.js",
-  "app/schedule.js", "app/sample-schedule.js", "app/map.js", "app/island.js", "app/app.js",
+  "app/style.css", "app/campus-data.js", "app/network.js", "app/weights.js", "app/weather.js", "app/routing.js",
+  "app/schedule.js", "app/sample-schedule.js", "app/locate.js", "app/map.js", "app/app.js",
   "icons/icon-192.png", "icons/apple-touch-icon.png"
 ];
 

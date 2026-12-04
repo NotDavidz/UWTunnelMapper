@@ -8,7 +8,7 @@ Open `campus-map.html` in a browser to see the map. Add `?route=EXP,LHI,PAC,SLC`
 
 ## What's on the map
 
-- **Buildings:** the 38 buildings in `script.js`, drawn as their real outlines. Bridge strips attached to the outlines are removed.
+- **Buildings:** the buildings in `app/network.js` (the single list the build reads), drawn as their real outlines. Bridge strips attached to the outlines are removed.
 - **Tunnels and outdoor links:** the connections, closures and outdoor links in `app/network.js`. Outdoor links follow the real footpaths between building entrances (see below).
 - **Main roads:** Ring Road, University Ave W, Columbia St W and Phillip St.
 - **Main paths:** the footpaths that the most shortest walking routes between buildings use.
@@ -31,7 +31,8 @@ Pipeline:
    - **What is left out:** indoor or upper-level corridors, enclosed bridges, parking aisles, private or `access=no` ways, informal or grass desire paths, and any path segment that runs through a building footprint. Footprints raised off the ground, such as skywalks, don't count. Where a dropped corridor meets a wall, its outdoor end is kept as a doorway.
    - **Doors:** mapped entrances (not emergency exits), plus path dead-ends that stop at a wall. A door only joins a path if the link doesn't cut through a building.
    - **Gaps and islands:** small mapping gaps (up to 6 m) are closed, and only the main connected network is kept.
-   - **Walks:** every pair of nearby buildings gets its own direct walk, up to 650 m, so routes never detour through a third building's centre. Each walk records how much of it is actually outside (`walk`), apart from the indoor walk to each door. Buildings whose doors touch get no walk.
+   - **Transit stops:** the main stops become places you can route to (`places` in the data: `ION`, `UWS`, `LWP`, `GRT-…`). Platforms of one station are merged, and each stop gets walks to nearby buildings.
+   - **Walks:** every pair of nearby buildings (or a building and a stop) gets its own direct walk, up to 650 m, so routes never detour through a third building's centre. Each walk records how much of it is actually outside (`walk`), apart from the indoor walk to each door. Buildings whose doors touch get no walk.
 
    Pass a 4th argument (`node src/outdoor.js data/campus.json data/geo.json data/campus-map.json data/walk-debug.json`) to write the kept and dropped ways and the doors for inspection.
 5. `map-template.html` draws the standalone map, and `build.js` copies the data into `app/campus-data.js` for the app.
@@ -40,6 +41,7 @@ Building-code notes:
 - **E7** is "Pearl Sullivan Engineering Building" in OpenStreetMap, and **DP** is tagged `LIB`.
 - **CIM** is placed on the side of the Davis Centre that faces EIT.
 - **M4** and **RES** are the construction sites mapped in OpenStreetMap. RES is the residence across University Ave, reached by the bridge from DWE.
+- **V1** is "Student Village 1 Central Complex" (`ref=V1`), and **CMH** is Claudette Millar Hall (`short_name=CMH`). The download area is wide enough to include their footpaths.
 
 Open questions:
 - The ION colour (`--ion` in `map-template.html`) is a placeholder until the official value is confirmed. GO uses Pantone 364C (about `#4A7729`).

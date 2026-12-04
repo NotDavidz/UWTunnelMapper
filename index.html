@@ -12,23 +12,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="UW Tunnels">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141925" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no">
   <link rel="stylesheet" href="app/style.css">
 </head>
 <body data-weather="clear" data-time="day">
-  <!-- Live-Activity-style status pill. In the installed iPhone app it wraps around the Dynamic Island. -->
-  <div id="island" class="island" data-kind="idle" hidden>
-    <button type="button" class="island-pill" id="island-pill" aria-expanded="false" aria-controls="island-body">
-      <span class="isl-lead" id="isl-lead"></span>
-      <span class="isl-gap" aria-hidden="true"></span>
-      <span class="isl-trail" id="isl-trail"></span>
-    </button>
-    <div class="island-body" id="island-body" role="status" aria-live="polite"></div>
-  </div>
-
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
@@ -40,10 +30,13 @@
         <span id="wx-label">Clear</span>
         <span id="wx-temp" class="wx-temp"></span>
       </button>
+      <button type="button" id="classes-btn" class="top-btn" aria-controls="panel">
+        <span aria-hidden="true">📚</span><span class="top-btn-label">My classes</span>
+      </button>
       <label class="switch" title="Show the original schematic map and search">
         <input type="checkbox" id="legacy-toggle">
         <span class="switch-track" aria-hidden="true"></span>
-        <span class="switch-label">Legacy map</span>
+        <span class="switch-label">Legacy</span>
       </label>
     </div>
     <div id="wx-popover" class="popover" hidden>
@@ -79,6 +72,24 @@
         <div class="fx fx-b"></div>
         <div class="fx-flash"></div>
       </div>
+
+      <!-- the only controls shown until there is a route: where from, where to -->
+      <form id="route-form" class="search-card" autocomplete="off" novalidate>
+        <div class="search-field">
+          <span class="dot dot-start" aria-hidden="true"></span>
+          <input id="start" name="start" list="building-list" placeholder="From: building or stop" aria-label="From" spellcheck="false" autocapitalize="characters" enterkeyhint="next">
+          <button type="button" class="field-clear" data-for="start" aria-label="Clear From" hidden>×</button>
+        </div>
+        <div class="search-field">
+          <span class="dot dot-end" aria-hidden="true"></span>
+          <input id="end" name="end" list="building-list" placeholder="To: building or stop" aria-label="To" spellcheck="false" autocapitalize="characters" enterkeyhint="go">
+          <button type="button" class="field-clear" data-for="end" aria-label="Clear To" hidden>×</button>
+        </div>
+        <button type="button" id="swap" class="icon-btn" aria-label="Swap start and destination" title="Swap">⇅</button>
+        <p class="field-msg" id="field-msg" aria-live="polite"></p>
+        <button type="submit" hidden>Go</button>
+      </form>
+
       <div class="map-controls">
         <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
         <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
@@ -93,46 +104,24 @@
       <p class="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
     </section>
 
-    <aside class="panel" id="panel" data-sheet="peek">
-      <button type="button" class="sheet-grab" id="sheet-grab" aria-label="Expand panel"><span></span></button>
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" id="tab-btn-route" aria-selected="true" aria-controls="tab-route">Directions</button>
-        <button type="button" role="tab" id="tab-btn-schedule" aria-selected="false" aria-controls="tab-schedule">My classes</button>
+    <!-- pops up for a route or your classes; hidden otherwise -->
+    <aside class="panel" id="panel" data-open="false" aria-label="Details">
+      <div class="panel-head">
+        <button type="button" class="sheet-grab" id="sheet-grab" aria-label="Expand panel"><span></span></button>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" id="tab-btn-route" aria-selected="true" aria-controls="tab-route">Directions</button>
+          <button type="button" role="tab" id="tab-btn-schedule" aria-selected="false" aria-controls="tab-schedule">My classes</button>
+        </div>
+        <button type="button" id="panel-close" class="panel-close" aria-label="Close panel">×</button>
       </div>
 
       <section id="tab-route" role="tabpanel" aria-labelledby="tab-btn-route">
-        <form id="route-form" autocomplete="off" novalidate>
-          <div class="field-pair">
-            <div class="field">
-              <label for="start">From</label>
-              <div class="input-wrap">
-                <span class="dot dot-start" aria-hidden="true"></span>
-                <input id="start" name="start" list="building-list" placeholder="Building code, e.g. MC" spellcheck="false" autocapitalize="characters">
-              </div>
-              <p class="field-msg" id="start-msg" aria-live="polite"></p>
-            </div>
-            <button type="button" id="swap" class="icon-btn" aria-label="Swap start and destination" title="Swap">⇅</button>
-            <div class="field">
-              <label for="end">To</label>
-              <div class="input-wrap">
-                <span class="dot dot-end" aria-hidden="true"></span>
-                <input id="end" name="end" list="building-list" placeholder="Building code, e.g. DC" spellcheck="false" autocapitalize="characters">
-              </div>
-              <p class="field-msg" id="end-msg" aria-live="polite"></p>
-            </div>
-          </div>
-          <fieldset class="segmented" id="mode">
-            <legend>Route preference</legend>
-            <label><input type="radio" name="mode" value="weather" checked><span>Weather-aware</span></label>
-            <label><input type="radio" name="mode" value="indoor"><span>Stay inside</span></label>
-            <label><input type="radio" name="mode" value="shortest"><span>Shortest</span></label>
-          </fieldset>
-          <div class="form-actions">
-            <button type="submit" id="find" class="primary" disabled>Find route</button>
-            <button type="button" id="clear" class="ghost">Clear</button>
-          </div>
-          <p class="hint muted small">Tip: click buildings on the map to fill these in.</p>
-        </form>
+        <fieldset class="segmented" id="mode">
+          <legend>Route preference</legend>
+          <label><input type="radio" name="mode" value="weather" checked><span>Weather-aware</span></label>
+          <label><input type="radio" name="mode" value="indoor"><span>Stay inside</span></label>
+          <label><input type="radio" name="mode" value="shortest"><span>Shortest</span></label>
+        </fieldset>
         <div id="route-result" aria-live="polite"></div>
       </section>
 
@@ -150,6 +139,18 @@
         <div id="schedule-result" aria-live="polite"></div>
       </section>
     </aside>
+
+    <!-- always on screen: what to do next -->
+    <div id="statusbar" class="statusbar" data-kind="idle">
+      <button type="button" id="sb-main" class="sb-main" aria-controls="panel">
+        <span id="sb-icon" class="sb-icon" aria-hidden="true"></span>
+        <span class="sb-text" role="status" aria-live="polite"><b id="sb-title"></b><span id="sb-sub"></span></span>
+      </button>
+      <button type="button" id="sb-action" class="sb-action" hidden></button>
+      <button type="button" id="locate-btn" class="sb-locate" aria-pressed="false" aria-label="Show my location" title="Show my location">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+    </div>
   </main>
 
   <iframe id="legacy-frame" title="Legacy tunnel map" hidden></iframe>
@@ -157,12 +158,13 @@
 
   <script src="app/campus-data.js"></script>
   <script src="app/network.js"></script>
+  <script src="app/weights.js"></script>
   <script src="app/weather.js"></script>
   <script src="app/routing.js"></script>
   <script src="app/schedule.js"></script>
   <script src="app/sample-schedule.js"></script>
+  <script src="app/locate.js"></script>
   <script src="app/map.js"></script>
-  <script src="app/island.js"></script>
   <script src="app/app.js"></script>
 </body>
 </html>

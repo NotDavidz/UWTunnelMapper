@@ -4,9 +4,8 @@ const fs = require('fs');
 const [,, inPath, outPath] = process.argv;
 const osm = JSON.parse(fs.readFileSync(inPath, 'utf8'));
 
-// Building codes used by the app (from script.js)
-const CODES = ["EXP","BMH","LHI","PAC","SLC","MC","M4","M3","DC","QNC","C2","CIM","ESC","B2","B1","STC","NH",
-  "E3","E5","E7","E6","EIT","PHY","E2","DWE","RCH","CPH","RES","DP","EV3","EV2","EV1","HH","PAS","ML","TC","AL","SCH"];
+// Building codes used by the app (single source: app/network.js)
+const CODES = require(require('path').join(__dirname, '..', '..', '..', 'app', 'network.js')).CODES;
 
 // Local equirectangular projection -> metres, y pointing down (screen-style)
 const LAT0 = 43.4715, LON0 = -80.5460, KX = Math.cos(LAT0 * Math.PI / 180) * 111320, KY = 110540;

@@ -80,7 +80,7 @@ test("penalty is paid per trip outside, not per outdoor segment", () => {
     assert.equal(r.transitions, 2 * exits, `${a} → ${b}`);
     const passes = r.legs.filter((l, i) => l.kind === "outdoor" && i > 0 && r.legs[i - 1].kind === "outdoor").length;
     assert.equal(r.passes, passes, `${a} → ${b}`);
-    const cost = r.legs.reduce((s, l) => s + R.weightOf(l, r.model), 0) + r.transitions * r.model.transition + r.passes * r.model.pass;
+    const cost = r.legs.reduce((s, l) => s + R.weightOf(l, r.model), 0) + r.transitions * r.model.transition + r.passes * r.model.pass + r.floorsClimbed * r.model.stairs;
     assert.ok(Math.abs(cost - r.cost) <= 1, `${a} → ${b}: ${cost} vs ${r.cost}`);
   }
 });
@@ -111,10 +111,10 @@ test("routes never pop outside for one block and straight back in when the tunne
 });
 
 test("nearby buildings get a direct walk instead of a detour through another building (DP → SCH)", () => {
-  for (const w of ["clear", "rain", "snow"]) {
-    const r = route("DP", "SCH", "weather", { weather: w, time: "day" });
-    assert.deepEqual(r.path, ["DP", "SCH"], w);
-  }
+  assert.deepEqual(route("DP", "SCH").path, ["DP", "SCH"]);
+  // in bad weather the reopened TC-SCH basement tunnel keeps most of the trip inside instead
+  const wet = route("DP", "SCH", "weather", { weather: "rain", time: "day" });
+  assert.ok(wet.outdoorDistance < route("DP", "SCH").outdoorDistance, wet.path.join(" "));
 });
 
 test("an outdoor walk through a building's centre is only used when it beats the direct walk", () => {
@@ -181,4 +181,86 @@ test("spanning tree skips closed and unknown buildings", () => {
   const t = R.spanningTree(graph, ["MC", "M4", "DC"], R.costModel("shortest"));
   assert.deepEqual(t.codes, ["MC", "DC"]);
   assert.equal(t.edges.length, 1);
+});
+
+// ---------------------------------------------------------------- floors, weights, stops, new buildings
+const W = require("../app/weights.js");
+
+test("all route costs come from app/weights.js", () => {
+  const m = R.costModel("weather", { weather: "rain", time: "day" });
+  assert.equal(m.transition, W.TRANSITION_M);
+  assert.equal(m.pass, W.PASS_BUILDING_M);
+  assert.equal(m.stairs, W.STAIRS_M_PER_FLOOR);
+  assert.equal(m.outdoorFactor, W.OUTDOOR_FACTOR.rain);
+  const s = R.costModel("shortest");
+  assert.equal(s.transition + s.pass + s.stairs, 0, "shortest walk ignores penalties");
+  const tunnel = graph.edges.find(e => e.kind === "tunnel" && net.key(e.a, e.b) === net.key("MC", "C2"));
+  const [p, q] = [data.codes.MC.c, data.codes.C2.c];
+  assert.equal(tunnel.len, Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]) * W.INDOOR_DETOUR));
+});
+
+test("the MC-QNC bridge joins MC's 3rd floor to QNC's 2nd", () => {
+  assert.equal(net.floorAt("MC", "QNC", "MC"), 3);
+  assert.equal(net.floorAt("MC", "QNC", "QNC"), 2);
+  const e = graph.edges.find(x => x.kind === "tunnel" && net.key(x.a, x.b) === net.key("MC", "QNC"));
+  assert.deepEqual(e.floors, { MC: 3, QNC: 2 });
+});
+
+test("a level bridge costs nothing extra; changing floor inside a building does", () => {
+  const model = R.costModel("weather", clearDay);
+  const bridge = graph.edges.find(x => x.kind === "tunnel" && net.key(x.a, x.b) === net.key("MC", "QNC"));
+  // starting inside MC (floor unknown) and crossing the bridge: just the bridge
+  const r = R.route(graph, "MC", "QNC", model);
+  assert.deepEqual(r.path, ["MC", "QNC"]);
+  assert.equal(r.cost, Math.round(R.weightOf(bridge, model)));
+  assert.deepEqual(r.climbs, []);
+  // leaving QNC by its doors after arriving on the 2nd floor means one flight down
+  const { cost } = R.search(graph, "MC", model);
+  assert.ok(Math.abs(cost["QNC:out"] - (cost["QNC:in:2"] + model.transition + model.stairs)) < 1e-6);
+});
+
+test("coming in from outside and taking the bridge climbs from the ground floor", () => {
+  const model = R.costModel("weather", clearDay);
+  const { cost } = R.search(graph, "SLC", model);
+  // in MC by its doors (floor 1), then out over the 3rd-floor bridge: two floors of stairs
+  const viaDoor = cost["MC:in:1"];
+  assert.ok(viaDoor !== undefined);
+  const bridge = graph.edges.find(x => x.kind === "tunnel" && net.key(x.a, x.b) === net.key("MC", "QNC"));
+  assert.ok(cost["QNC:in:2"] <= viaDoor + R.weightOf(bridge, model) + 2 * model.stairs + 1e-6);
+  const moves = R.neighbors(graph, "MC:in:1", model).find(([v]) => v === "QNC:in:2");
+  assert.equal(moves[1], R.weightOf(bridge, model) + 2 * model.stairs);
+  assert.deepEqual(moves[4], { code: "MC", from: 1, to: 3 });
+});
+
+test("TC-SCH is open again, basement to basement", () => {
+  assert.equal(net.isTunnelClosed("TC", "SCH"), false);
+  assert.deepEqual([net.floorAt("TC", "SCH", "TC"), net.floorAt("TC", "SCH", "SCH")], [0, 0]);
+  const r = route("TC", "SCH", "weather", { weather: "snow", time: "day" });
+  assert.deepEqual(r.path, ["TC", "SCH"]);
+  assert.equal(r.outdoorDistance, 0);
+  // going on outside from SCH means climbing out of the basement
+  const out = route("TC", "DWE", "weather", { weather: "rain", time: "day" });
+  if (out.path.includes("SCH") && out.outdoorDistance > 0) assert.deepEqual(out.climbs[0], { code: "SCH", from: 0, to: 1 });
+});
+
+test("routes can start and end at transit stops", () => {
+  for (const [a, b] of [["MC", "ION"], ["ION", "MC"], ["DC", "UWS"], ["GRT-EV3", "EV3"]]) {
+    const r = route(a, b);
+    assert.ok(r, `${a} → ${b}`);
+    assert.equal(r.path[0], a);
+    assert.equal(r.path.at(-1), b);
+    if (graph.isPlace(b)) assert.equal(r.legs.at(-1).kind, "outdoor", "you walk up to a stop");
+    if (graph.isPlace(a)) assert.equal(r.legs[0].kind, "outdoor");
+  }
+  // a stop is never used as a way through a building
+  for (const c of graph.placeCodes) assert.ok(!R.neighbors(graph, `${c}:arr`, R.costModel("weather", clearDay)).some(([v]) => v.includes(":in:")), c);
+});
+
+test("Village 1 is reachable on foot; CMH's link to RES is closed", () => {
+  assert.deepEqual(net.TUNNELS.V1, []);
+  assert.ok(route("V1", "MC"));
+  assert.ok(route("CMH", "DWE"));
+  assert.equal(net.isTunnelClosed("CMH", "RES"), true);
+  const e = graph.edges.find(x => x.kind === "tunnel" && net.key(x.a, x.b) === net.key("CMH", "RES"));
+  assert.ok(e && e.closed, "drawn as a closed link");
 });

@@ -1,4 +1,5 @@
-// Real-geography campus map: draws CAMPUS_DATA as SVG, pans and zooms, and highlights routes.
+// Real-geography campus map: draws CAMPUS_DATA as SVG, pans and zooms, highlights routes, shows where you
+// are, and grows the network from the middle of campus when it first appears.
 // Coordinates are map metres (x east, y south), used directly as SVG user units.
 (function (root) {
   const NS = "http://www.w3.org/2000/svg";
@@ -11,12 +12,17 @@
   };
   const d = pts => "M" + pts.map(p => p[0] + "," + p[1]).join("L");
   const MAIN_ROADS = { "Ring Road": 9, "University Avenue West": 13, "Columbia Street West": 13, "Phillip Street": 9 };
+  // how far a finger or mouse may wander and still count as a tap, not a pan (touch screens jitter more)
+  const TAP_SLOP = { touch: 10, pen: 6, mouse: 4 };
 
+  // opts: { onPick(code), floorShort(f), animate }
   function createMap(svg, data, graph, opts) {
     const onPick = opts.onPick || (() => {});
-    const codes = graph.codes;
-    const xs = codes.map(c => data.codes[c].c[0]), ys = codes.map(c => data.codes[c].c[1]);
-    const PAD = 70;
+    const floorShort = opts.floorShort || (f => String(f));
+    const codes = graph.codes, placeCodes = graph.placeCodes || [];
+    const at = c => graph.pos(c);
+    const xs = codes.map(c => at(c)[0]), ys = codes.map(c => at(c)[1]);
+    const PAD = 110;                                  // room for labels at the edges
     const home = { x: Math.min(...xs) - PAD, y: Math.min(...ys) - PAD, w: Math.max(...xs) - Math.min(...xs) + 2 * PAD, h: Math.max(...ys) - Math.min(...ys) + 2 * PAD };
     let view = { ...home };
 
@@ -25,7 +31,7 @@
     const world = el("g", { class: "world" }, svg);
     const L = name => el("g", { class: "layer-" + name }, world);
     const lyr = { ground: L("ground"), roads: L("roads"), paths: L("paths"), rail: L("rail"), buildings: L("buildings"),
-      links: L("links"), route: L("route"), stops: L("stops"), nodes: L("nodes"), labels: L("labels") };
+      links: L("links"), tags: L("tags"), route: L("route"), me: L("me"), stops: L("stops"), nodes: L("nodes"), labels: L("labels") };
 
     el("rect", { x: home.x - 4000, y: home.y - 4000, width: home.w + 8000, height: home.h + 8000, class: "ground" }, lyr.ground);
 
@@ -51,23 +57,36 @@
     for (const e of graph.edges) {
       if (e.kind === "outdoor" && !e.curated) continue;
       const cls = ["link", e.kind === "tunnel" ? "link-tunnel" : "link-outdoor", e.closed ? "link-closed" : ""].join(" ");
-      linkEls.push(el("path", { d: d(e.pts), class: cls }, lyr.links));
+      const p = el("path", { d: d(e.pts), class: cls, "data-a": e.a, "data-b": e.b, pathLength: 1 }, lyr.links);
+      linkEls.push(p);
+      // floor tags on bridges and tunnels whose floors are known, e.g. "3 · 2" on MC-QNC
+      if (e.kind === "tunnel" && e.floors && e.floors[e.a] != null && e.floors[e.b] != null) {
+        const [x0, y0] = at(e.a), [x1, y1] = at(e.b);
+        const g = el("g", { class: "floor-tag", "data-x": (x0 + x1) / 2, "data-y": (y0 + y1) / 2 }, lyr.tags);
+        el("rect", { x: -17, y: -8, width: 34, height: 16, rx: 8 }, g);
+        el("text", { y: 3.5, "text-anchor": "middle" }, g, `${floorShort(e.floors[e.a])}·${floorShort(e.floors[e.b])}`);
+        el("title", {}, g, `${e.a} floor ${floorShort(e.floors[e.a])} to ${e.b} floor ${floorShort(e.floors[e.b])}`);
+      }
     }
 
-    // transit stops
-    const STOP_CLASS = { ion: "stop-ion", go: "stop-go", grt: "stop-grt" };
-    for (const s of data.stops) {
-      if (!STOP_CLASS[s.kind]) continue;
-      const g = el("g", { class: "stop " + STOP_CLASS[s.kind], transform: `translate(${s.xy[0]},${s.xy[1]})` }, lyr.stops);
-      el("rect", { x: -9, y: -6, width: 18, height: 12, rx: 3 }, g);
-      el("text", { y: 3, "text-anchor": "middle" }, g, s.kind.toUpperCase());
-      el("title", {}, g, `${s.kind.toUpperCase()} · ${s.name}${s.routes && s.routes.length ? " · routes " + s.routes.join(", ") : ""}`);
+    // transit stops you can route to
+    const BADGE = { ion: ["ION", "stop-ion"], hub: ["GO", "stop-go"], grt: ["GRT", "stop-grt"] };
+    const stopEls = {};
+    for (const c of placeCodes) {
+      const p = graph.places[c], [txt, cls] = BADGE[p.kind] || BADGE.grt;
+      const g = el("g", { class: "stop " + cls, "data-code": c, "data-x": p.xy[0], "data-y": p.xy[1], tabindex: 0, role: "button", "aria-label": `${c}, ${p.name}` }, lyr.stops);
+      el("rect", { x: -11, y: -7, width: 22, height: 14, rx: 4 }, g);
+      el("text", { y: 3.2, "text-anchor": "middle" }, g, txt);
+      el("title", {}, g, `${p.name}${p.routes && p.routes.length ? " · routes " + p.routes.join(", ") : ""}`);
+      g.addEventListener("click", ev => { ev.stopPropagation(); onPick(c); });
+      g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onPick(c); } });
+      stopEls[c] = g;
     }
 
     // buildings in the network: clickable nodes with labels
     const nodeEls = {}, labelEls = {};
     for (const c of codes) {
-      const [x, y] = data.codes[c].c, closed = graph.closed(c);
+      const [x, y] = at(c), closed = graph.closed(c);
       const g = el("g", { class: "node" + (closed ? " node-closed" : ""), "data-code": c, transform: `translate(${x},${y})`,
         tabindex: closed ? -1 : 0, role: "button", "aria-label": `${c}, ${data.codes[c].name || ""}${closed ? " (closed)" : ""}` }, lyr.nodes);
       el("circle", { r: 16, class: "hit" }, g);            // invisible, finger-sized tap target
@@ -84,10 +103,10 @@
     // label placement: try a few offsets around the node, avoid other labels and nodes
     function placeLabels(u) {
       const size = 12 * u, placed = [];
-      const nodeBoxes = codes.map(c => { const [x, y] = data.codes[c].c, r = 9 * u; return [x - r, y - r, x + r, y + r]; });
+      const nodeBoxes = codes.map(c => { const [x, y] = at(c), r = 9 * u; return [x - r, y - r, x + r, y + r]; });
       const hit = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
       for (const c of codes) {
-        const [x, y] = data.codes[c].c, w = c.length * size * 0.62, t = labelEls[c];
+        const [x, y] = at(c), w = c.length * size * 0.62, t = labelEls[c];
         const offs = [[11, 4, "start"], [-11, 4, "end"], [0, -11, "middle"], [0, 19, "middle"], [9, -8, "start"], [-9, -8, "end"], [9, 15, "start"], [-9, 15, "end"]];
         let best = null;
         offs.forEach(([dx, dy, anchor], i) => {
@@ -110,6 +129,7 @@
       if (!r.width || !r.height) return 1;
       return Math.max(view.w / r.width, view.h / r.height);
     }
+    const scaleAt = (g, u) => g.setAttribute("transform", `translate(${g.dataset.x},${g.dataset.y}) scale(${u})`);
     let lastU = 0;
     function apply() {
       svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
@@ -122,8 +142,10 @@
         nodeEls[c].querySelector(".dot").setAttribute("r", (graph.closed(c) ? 5 : coarse ? 8 : 7) * u);
         nodeEls[c].querySelector(".hit").setAttribute("r", (coarse ? 22 : 11) * u);
       }
-      for (const s of lyr.stops.children) s.setAttribute("transform", s.getAttribute("transform").replace(/ scale\([^)]*\)/, "") + ` scale(${u})`);
-      for (const m of lyr.route.querySelectorAll(".route-marker")) m.setAttribute("transform", m.getAttribute("transform").replace(/ scale\([^)]*\)/, "") + ` scale(${u})`);
+      for (const g of lyr.stops.children) scaleAt(g, coarse ? u * 1.25 : u);
+      for (const g of lyr.tags.children) scaleAt(g, u);
+      for (const m of lyr.route.querySelectorAll(".route-marker")) scaleAt(m, u);
+      for (const m of lyr.me.querySelectorAll(".me-dot")) scaleAt(m, u);
       placeLabels(u);
     }
     function zoomAt(factor, cx, cy) {
@@ -137,24 +159,23 @@
       const p = pt.matrixTransform(svg.getScreenCTM().inverse());
       return [p.x, p.y];
     }
-    // screen pixels covered by other UI (a phone's bottom sheet, the status pill): fit content into the rest
-    let insets = { top: 0, bottom: 0 };
+    // screen pixels covered by other UI (search card, status bar, panel or sheet): fit content into the rest
+    let insets = { top: 0, right: 0, bottom: 0, left: 0 }, lastBounds = null;
     function fit(bounds, animate = true) {
-      const b = bounds || home, pad = bounds ? 60 : 0;
-      const padBottom = bounds && !insets.bottom ? 110 : pad;                       // room for the desktop legend
-      const target = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + pad + padBottom };
+      lastBounds = bounds;
+      const b = bounds || home, pad = bounds ? 50 : 0;
+      const target = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
       const r = svg.getBoundingClientRect();
-      const visH = Math.max(80, r.height - insets.top - insets.bottom);
-      const aspect = r.width && visH ? r.width / visH : 1;
+      if (!r.width || !r.height) return;
+      const visW = Math.max(80, r.width - insets.left - insets.right), visH = Math.max(80, r.height - insets.top - insets.bottom);
+      const aspect = visW / visH;
       if (target.w / target.h < aspect) { const nw = target.h * aspect; target.x -= (nw - target.w) / 2; target.w = nw; }
       else { const nh = target.w / aspect; target.y -= (nh - target.h) / 2; target.h = nh; }
-      if (target.w < 420) { const s = 420 / target.w; target.x -= (target.w * s - target.w) / 2; target.y -= (target.h * s - target.h) / 2; target.w *= s; target.h *= s; }
-      // grow the view so the fitted area lands in the visible band between the insets
-      if (r.height && (insets.top || insets.bottom)) {
-        const k = target.h / visH;                                                   // world units per pixel
-        target.y -= insets.top * k;
-        target.h = r.height * k;
-      }
+      if (bounds && target.w < 420) { const s = 420 / target.w; target.x -= (target.w * s - target.w) / 2; target.y -= (target.h * s - target.h) / 2; target.w *= s; target.h *= s; }
+      // grow the view so the fitted area lands in the visible part between the insets
+      const k = target.w / visW;                                                    // world units per pixel
+      target.x -= insets.left * k; target.y -= insets.top * k;
+      target.w = r.width * k; target.h = r.height * k;
       const reduce = !animate || matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reduce) { view = target; apply(); return; }
       const from = { ...view }, t0 = performance.now(), dur = 350;
@@ -167,40 +188,45 @@
       requestAnimationFrame(step);
     }
 
+    // ---- pan, pinch and tap ----
     svg.addEventListener("wheel", ev => {
       ev.preventDefault();
       const [cx, cy] = toWorld(ev.clientX, ev.clientY);
       zoomAt(Math.exp(ev.deltaY * 0.0015), cx, cy);
     }, { passive: false });
-    const pointers = new Map();
+    const pointers = new Map();                       // id -> { down: [x, y], last: [x, y], type }
     let pinch = null, moved = false;
     svg.addEventListener("pointerdown", ev => {
       if (ev.button !== 0) return;
-      pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
-      moved = false;
-      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      pointers.set(ev.pointerId, { down: [ev.clientX, ev.clientY], last: [ev.clientX, ev.clientY], type: ev.pointerType });
+      if (pointers.size === 1) moved = false;
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.last[0] - b.last[0], a.last[1] - b.last[1]); moved = true; }
     });
     svg.addEventListener("pointermove", ev => {
-      if (!pointers.has(ev.pointerId)) return;
-      const prev = pointers.get(ev.pointerId);
-      pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+      const p = pointers.get(ev.pointerId);
+      if (!p) return;
+      const prev = p.last;
+      p.last = [ev.clientX, ev.clientY];
       if (pointers.size === 2 && pinch) {
-        const [a, b] = [...pointers.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        const [cx, cy] = toWorld((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-        zoomAt(pinch / dist, cx, cy); pinch = dist; moved = true;
+        const [a, b] = [...pointers.values()], dist = Math.hypot(a.last[0] - b.last[0], a.last[1] - b.last[1]);
+        const [cx, cy] = toWorld((a.last[0] + b.last[0]) / 2, (a.last[1] + b.last[1]) / 2);
+        zoomAt(pinch / dist, cx, cy); pinch = dist;
         return;
       }
-      const dx = ev.clientX - prev[0], dy = ev.clientY - prev[1];
-      if (!moved && Math.hypot(ev.clientX - prev[0], ev.clientY - prev[1]) < 2) return;
-      if (!moved) { moved = true; try { svg.setPointerCapture(ev.pointerId); } catch {} svg.classList.add("panning"); }
+      // a tap only becomes a pan once the pointer has moved far enough from where it went down
+      if (!moved) {
+        if (Math.hypot(ev.clientX - p.down[0], ev.clientY - p.down[1]) < (TAP_SLOP[p.type] || 6)) return;
+        moved = true;
+        svg.classList.add("panning");
+      }
       const u = unitsPerPixel();
-      view.x -= dx * u; view.y -= dy * u;
+      view.x -= (ev.clientX - prev[0]) * u; view.y -= (ev.clientY - prev[1]) * u;
       apply();
     });
     const up = ev => { pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) svg.classList.remove("panning"); };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
-    svg.addEventListener("click", ev => { if (moved) ev.stopPropagation(); }, true);
+    svg.addEventListener("click", ev => { if (moved) { ev.stopPropagation(); moved = false; } }, true);
     new ResizeObserver(() => { lastU = 0; apply(); }).observe(svg);
 
     // ---- route drawing ----
@@ -208,11 +234,11 @@
       const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
       return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) || 1, h: Math.max(...ys) - Math.min(...ys) || 1 };
     }
+    const allEls = c => [nodeEls[c], labelEls[c], stopEls[c]].filter(Boolean);
     function clearRoute() {
       lyr.route.innerHTML = "";
       svg.classList.remove("has-route");
-      for (const c of codes) nodeEls[c].classList.remove("on-route", "is-start", "is-end", "is-stop");
-      for (const c of codes) labelEls[c].classList.remove("on-route");
+      for (const c of [...codes, ...placeCodes]) for (const e of allEls(c)) e.classList.remove("on-route", "is-start", "is-end", "is-stop");
     }
     // routes: [{ legs, start, end }]; options: { numbered: bool, stops: [codes] }
     function showRoutes(routes, options = {}) {
@@ -227,8 +253,8 @@
         if (leg.kind === "outdoor" && leg.pts.length >= 4) {
           // centre -> door and door -> centre are indoor walking; only the middle is outside
           const n = leg.pts.length;
-          for (const stub of [leg.pts.slice(0, 2), leg.pts.slice(n - 2)])
-            el("path", { d: d(stub), class: "route-leg route-inside", "data-from": leg.from, "data-to": leg.to }, lyr.route);
+          const stubs = [graph.isPlace && graph.isPlace(leg.from) ? null : leg.pts.slice(0, 2), graph.isPlace && graph.isPlace(leg.to) ? null : leg.pts.slice(n - 2)];
+          for (const stub of stubs) if (stub) el("path", { d: d(stub), class: "route-leg route-inside", "data-from": leg.from, "data-to": leg.to }, lyr.route);
           el("path", { d: d(leg.pts.slice(1, n - 1)), class: "route-leg route-outdoor", "data-from": leg.from, "data-to": leg.to }, lyr.route);
         } else {
           el("path", { d: d(leg.pts), class: "route-leg route-" + leg.kind, "data-from": leg.from, "data-to": leg.to }, lyr.route);
@@ -236,37 +262,81 @@
         pts.push(...leg.pts);
       }
       const on = new Set(routes.flatMap(r => r.legs.flatMap(l => [l.from, l.to])).concat(routes.map(r => r.start)));
-      for (const c of on) if (nodeEls[c]) { nodeEls[c].classList.add("on-route"); labelEls[c].classList.add("on-route"); }
+      for (const c of on) for (const e of allEls(c)) e.classList.add("on-route");
       if (routes.length === 1 && !options.stops) {
         const r = routes[0];
-        nodeEls[r.start] && nodeEls[r.start].classList.add("is-start");
-        nodeEls[r.end] && nodeEls[r.end].classList.add("is-end");
+        for (const e of allEls(r.start)) e.classList.add("is-start");
+        for (const e of allEls(r.end)) e.classList.add("is-end");
       }
       (options.stops || []).forEach((c, i) => {
         if (!nodeEls[c]) return;
-        nodeEls[c].classList.add("is-stop", "on-route");
-        labelEls[c].classList.add("on-route");
+        for (const e of allEls(c)) e.classList.add("is-stop", "on-route");
         if (options.numbered) {
-          const [x, y] = data.codes[c].c;
-          const m = el("g", { class: "route-marker", transform: `translate(${x},${y}) scale(${unitsPerPixel()})` }, lyr.route);
+          const [x, y] = at(c);
+          const m = el("g", { class: "route-marker", "data-x": x, "data-y": y }, lyr.route);
+          scaleAt(m, unitsPerPixel());
           el("circle", { cx: 0, cy: -20, r: 9 }, m);
           el("text", { x: 0, y: -16.5, "text-anchor": "middle" }, m, String(i + 1));
         }
       });
-      for (const c of options.stops || []) if (data.codes[c]) pts.push(data.codes[c].c);
+      for (const c of options.stops || []) if (at(c)) pts.push(at(c));
       if (pts.length) { svg.classList.add("has-route"); fit(boundsOf(pts)); }
+    }
+
+    // ---- where you are ----
+    function showMe(xy, accuracy) {
+      lyr.me.innerHTML = "";
+      if (!xy) return;
+      el("circle", { cx: xy[0], cy: xy[1], r: Math.max(5, accuracy || 0), class: "me-accuracy" }, lyr.me);
+      const g = el("g", { class: "me-dot", "data-x": xy[0], "data-y": xy[1] }, lyr.me);
+      scaleAt(g, unitsPerPixel());
+      el("circle", { r: 13, class: "me-halo" }, g);
+      el("circle", { r: 7, class: "me-core" }, g);
+    }
+
+    // ---- boot-up: grow the network from the middle of campus outwards ----
+    function boot() {
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (opts.animate === false || reduce) return Promise.resolve();
+      const cx = xs.reduce((a, b) => a + b, 0) / xs.length, cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+      const centre = codes.reduce((best, c) => Math.hypot(at(c)[0] - cx, at(c)[1] - cy) < Math.hypot(at(best)[0] - cx, at(best)[1] - cy) ? c : best, codes[0]);
+      // breadth-first over the drawn links; anything left over (Village 1 has no links) joins by distance
+      const nbr = {};
+      for (const p of linkEls) { (nbr[p.dataset.a] = nbr[p.dataset.a] || []).push(p.dataset.b); (nbr[p.dataset.b] = nbr[p.dataset.b] || []).push(p.dataset.a); }
+      const layer = { [centre]: 0 };
+      let frontier = [centre], depth = 0;
+      while (frontier.length) {
+        const next = [];
+        for (const c of frontier) for (const v of nbr[c] || []) if (layer[v] === undefined && nodeEls[v]) { layer[v] = depth + 1; next.push(v); }
+        frontier = next; depth++;
+      }
+      const rest = codes.filter(c => layer[c] === undefined).sort((a, b) => Math.hypot(at(a)[0] - cx, at(a)[1] - cy) - Math.hypot(at(b)[0] - cx, at(b)[1] - cy));
+      rest.forEach((c, i) => { layer[c] = depth + i; });
+      const STEP = 110;                                // ms per ring
+      svg.classList.add("booting");
+      const show = (els, ms) => setTimeout(() => els.forEach(e => e.classList.add("grown")), ms);
+      for (const c of codes) show(allEls(c), layer[c] * STEP);
+      for (const p of linkEls) {
+        const la = layer[p.dataset.a] ?? 0, lb = layer[p.dataset.b] ?? 0;
+        p.style.setProperty("--grow-ms", STEP * 1.6 + "ms");
+        show([p], Math.min(la, lb) * STEP + 40);
+      }
+      const end = (Math.max(...Object.values(layer)) + 2) * STEP;
+      show([...lyr.stops.children, ...lyr.tags.children], end - STEP);
+      return new Promise(done => setTimeout(() => { svg.classList.remove("booting"); svg.classList.add("booted"); done(); }, end + 250));
     }
 
     apply();
     requestAnimationFrame(() => fit(null, false));
+    const booted = boot();
     return {
-      showRoutes, clearRoute,
+      showRoutes, clearRoute, showMe, booted,
       fit: () => fit(null),
       setInsets: next => { insets = { ...insets, ...next }; },
-      refit: () => { const r = lyr.route.querySelectorAll(".route-leg"); if (!r.length) fit(null); },
+      refit: () => fit(lastBounds),
       zoomIn: () => zoomAt(1 / 1.4, view.x + view.w / 2, view.y + view.h / 2),
       zoomOut: () => zoomAt(1.4, view.x + view.w / 2, view.y + view.h / 2),
-      focus: code => { const [x, y] = data.codes[code].c; fit({ x: x - 60, y: y - 60, w: 120, h: 120 }); },
+      focus: xy => fit({ x: xy[0] - 80, y: xy[1] - 80, w: 160, h: 160 }),
       highlightLeg: (from, to) => {
         for (const p of lyr.route.querySelectorAll(".route-leg")) p.classList.toggle("leg-focus", p.dataset.from === from && p.dataset.to === to);
       }

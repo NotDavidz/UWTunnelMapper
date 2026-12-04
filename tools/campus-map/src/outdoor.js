@@ -178,7 +178,8 @@ const liveIds = [...nodes.keys()];
 // each building's mapped entrances (not emergency exits), joined to the nearest path point that can be
 // reached without cutting through a building
 const B = geo.buildings, codes = net.CODES.filter(c => out.codes[c] && !net.isBuildingClosed(c));   // closed buildings get no outdoor links
-const centre = c => out.codes[c].c;
+const centre = c => out.codes[c] ? out.codes[c].c : places[c].xy;
+const places = {};             // transit stops you can route to, filled in below
 function snapDoor(p, maxD) {
   const near = liveIds.map(id => [id, dist(nodes.get(id).p, p)]).filter(([, d]) => d <= maxD).sort((a, b) => a[1] - b[1]);
   for (const [id] of near.slice(0, 12)) if (segmentOutside(p, nodes.get(id).p)) return id;
@@ -215,6 +216,37 @@ for (const c of codes) {
   doors[c] = list;
 }
 
+// ---------------------------------------------------------------- transit stops as places you can route to
+// Platforms of one station are merged into one place. Stops have no inside: a walk ends right at the stop.
+const PLACE_RULES = [
+  { code: "ION", name: "ION: University of Waterloo station", kind: "ion", match: s => s.kind === "ion" && s.name === "University of Waterloo" },
+  { code: "UWS", name: "University of Waterloo Station (GO and GRT)", kind: "hub", match: s => (s.kind === "go" && /University of Waterloo/.test(s.name)) || (s.kind === "grt" && s.name === "University of Waterloo Station") },
+  { code: "LWP", name: "Laurier-Waterloo Park station (ION and GRT)", kind: "ion", match: s => /Laurier - Waterloo Park/.test(s.name) },
+  { code: "GRT-COL", name: "GRT: Columbia / University of Waterloo", kind: "grt", match: s => s.name === "Columbia / University of Waterloo" },
+  { code: "GRT-CV1", name: "GRT: Columbia / Village 1", kind: "grt", match: s => s.name.includes("Village 1") },
+  { code: "GRT-BMH", name: "GRT: Ring Rd / B.C. Matthews Hall", kind: "grt", match: s => s.name.includes("Matthews Hall") },
+  { code: "GRT-UC", name: "GRT: Ring Rd / University Club", kind: "grt", match: s => /University Club/.test(s.name) },
+  { code: "GRT-EV3", name: "GRT: Ring Rd / Environment 3", kind: "grt", match: s => /Environment 3/.test(s.name) },
+  { code: "GRT-UAW", name: "GRT: University Ave / University of Waterloo", kind: "grt", match: s => s.name === "University Ave. / University of Waterloo" },
+  { code: "GRT-UAR", name: "GRT: University Ave / Ring Rd", kind: "grt", match: s => s.name === "University Ave. / Ring Rd." },
+  { code: "GRT-UAP", name: "GRT: University Ave / Phillip", kind: "grt", match: s => s.name === "University Ave. / Phillip" }
+];
+for (const rule of PLACE_RULES) {
+  const hits = (out.stops || []).filter(rule.match);
+  if (!hits.length) continue;
+  const xy = [hits.reduce((t, h) => t + h.xy[0], 0) / hits.length, hits.reduce((t, h) => t + h.xy[1], 0) / hits.length].map(v => +v.toFixed(1));
+  const routes = [...new Set(hits.flatMap(h => h.routes || []))];
+  places[rule.code] = { code: rule.code, name: rule.name, kind: rule.kind, xy, routes };
+  // each platform is a way in; join it to the paths without cutting through a building
+  const list = [];
+  for (const h of hits) { const n = snapDoor(h.xy, 60); if (n) list.push({ node: n, door: h.xy }); }
+  doors[rule.code] = list;
+}
+const placeCodes = Object.keys(places).filter(c => doors[c].length);
+out.places = placeCodes.map(c => places[c]);
+// map projection, so the app can place a GPS position on the map
+out.projection = { lat0: LAT0, lon0: LON0, kx: KX, ky: KY };
+
 // ---------------------------------------------------------------- Dijkstra on cost, tracking real length
 function dijkstra(c) {
   const cost = new Map(), len = new Map(), prev = new Map(), heap = [];
@@ -247,11 +279,13 @@ function simplify(pts, tol) {
 const tunnelKeys = new Set(net.tunnelPairs.map(([a, b]) => net.key(a, b)));
 const links = [];
 let doorways = 0;
-for (const a of codes) {
+const everyone = [...codes, ...placeCodes];
+for (const a of everyone) {
   if (!doors[a].length) continue;
   const { cost, len, prev } = dijkstra(a);
-  for (const b of codes) {
+  for (const b of everyone) {
     if (b <= a || !doors[b].length) continue;
+    if (places[a] && places[b]) continue;                           // stop to stop is not a walk we route
     const curated = net.isCuratedOutside(a, b);
     if (!curated && tunnelKeys.has(net.key(a, b))) continue;       // already joined indoors
     if (!curated && dist(centre(a), centre(b)) > MAX_STRAIGHT) continue;
@@ -285,7 +319,7 @@ if (debugPath) {
 }
 const missing = net.OUTSIDE_LINKS.filter(([a, b]) => !out.outdoor.some(e => net.key(e.a, e.b) === net.key(a, b)));
 const why = {}; for (const d of debug.dropped) why[d.why] = (why[d.why] || 0) + 1;
-console.log(`outdoor links: ${out.outdoor.length} (${out.outdoor.filter(e => e.curated).length} curated); walk graph ${nodes.size} nodes; ${gapsClosed} mapping gaps closed; ${doorways} touching-door pairs skipped`);
+console.log(`outdoor links: ${out.outdoor.length} (${out.outdoor.filter(e => e.curated).length} curated); places ${out.places.map(p => p.code).join(" ")}; walk graph ${nodes.size} nodes; ${gapsClosed} mapping gaps closed; ${doorways} touching-door pairs skipped`);
 console.log(`  dropped ways: ${Object.entries(why).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 if (doorless.length) console.log(`  no mapped entrance (using path dead-ends or nearest point): ${doorless.join(' ')}`);
 if (missing.length) console.log(`  WARNING: no footpath route for ${missing.map(p => p.join('-')).join(', ')}`);

@@ -1,4 +1,5 @@
-// Phone checks: iPhone-sized viewport with touch, the bottom sheet, the status pill, and the installable-app files.
+// Phone checks: iPhone and Android sized screens with touch, the bottom status bar, the details sheet,
+// finger taps that wobble, and the installable-app files.
 // Usage: npm run test:phone            (add --shots <dir> to save screenshots for a look)
 const http = require("http"), fs = require("fs"), path = require("path");
 const { chromium, devices } = require("playwright");
@@ -28,163 +29,118 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   const server = await serve();
   const base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch().catch(() => chromium.launch({ channel: "msedge" })).catch(() => chromium.launch({ channel: "chrome" }));
-  const iphone = devices["iPhone 15 Pro"];
-  const ctx = await browser.newContext({ ...iphone, defaultBrowserType: undefined });
-  await ctx.route("https://api.open-meteo.com/**", r => r.fulfill({ contentType: "application/json",
-    body: JSON.stringify({ current: { temperature_2m: 3, apparent_temperature: 0, weather_code: 2, is_day: 1 } }) }));
-  const page = await ctx.newPage();
   const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  const shot = async name => { if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${name}.png`) }); };
-  const settle = () => page.waitForTimeout(700);
-  const box = sel => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right }; });
-  const vw = iphone.viewport.width, vh = iphone.viewport.height;
+  const open = async (device, url) => {
+    const ctx = await browser.newContext({ ...device });
+    await ctx.route("https://api.open-meteo.com/**", r => r.fulfill({ contentType: "application/json",
+      body: JSON.stringify({ current: { temperature_2m: 3, apparent_temperature: 0, weather_code: 2, is_day: 1 } }) }));
+    const page = await ctx.newPage();
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+    await page.goto(base + url);
+    await page.waitForTimeout(600);
+    return { ctx, page };
+  };
+  const box = (page, sel) => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right }; });
+  const sheet = page => page.$eval("#panel", e => e.dataset.open === "true" ? (e.dataset.sheet || "half") : "closed");
 
-  // ---- phone browser (not installed): floating pill, sheet at the bottom
-  await page.goto(`${base}?weather=clear&time=day`);
-  await settle();
-  check("no horizontal scrolling", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-  check("pill floats over the map in a phone browser", (await page.evaluate(() => document.documentElement.dataset.island)) === "float" && await page.isVisible("#island"));
-  const sheet = await box("#panel");
-  check("panel is a sheet at the bottom of the screen", Math.abs(sheet.b - vh) < 2 && sheet.h < vh * 0.4, JSON.stringify(sheet));
-  check("map fills the screen behind the sheet", (await box(".map-wrap")).b >= sheet.y);
-  const small = await page.$$eval("button:not([hidden]), .chip, .map-controls button", els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 32).map(e => e.id || e.className));
-  check("buttons are big enough to tap", small.length === 0, small.join(", "));
-  const fontSizes = await page.$$eval('input:not([type="radio"]):not([type="file"]):not([type="checkbox"]), textarea, select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
-  check("inputs are at least 16px so iOS does not zoom in", fontSizes.every(s => s >= 16), fontSizes.join(","));
-  await shot("1-browser");
+  // a finger tap as Android delivers it: down, a few pixels of wobble, up (sent as raw touch events)
+  async function wobblyTap(page, x, y) {
+    const cdp = await page.context().newCDPSession(page);
+    const pt = (dx, dy) => [{ x: x + dx, y: y + dy, id: 1, radiusX: 8, radiusY: 8, force: 1 }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pt(0, 0) });
+    for (const [dx, dy] of [[2, 1], [4, 3], [5, 4], [3, 6]]) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pt(dx, dy) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(300);
+  }
+  const nodeCentre = (page, code) => page.$eval(`.node[data-code="${code}"] .dot`, e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
 
-  // tap two buildings (touch), the sheet rises and shows the result
-  await page.tap('.node[data-code="RCH"] .hit', { force: true });
-  await page.tap('.node[data-code="MC"] .hit', { force: true });
-  await settle();
-  check("tapping buildings finds a route", !!(await page.$(".route-card")));
-  check("sheet rises to half height for the result", (await page.$eval("#panel", e => e.dataset.sheet)) === "half");
-  const card = await box(".route-card"), sheet2 = await box("#panel");
-  check("route result is scrolled into view", card.y < sheet2.b - 40, `card at ${card.y}, sheet bottom ${sheet2.b}`);
-  check("the pill announces the route", !!(await page.$("#isl-lead svg")) && /^[0-9]+m$/.test((await page.textContent("#isl-trail")).trim()));
-  check("compact pill text is not clipped", await page.$$eval("#isl-lead, #isl-trail", els => els.every(e => e.scrollWidth <= e.clientWidth + 1)));
-  const legs = await page.$$eval(".route-leg", ps => ps.map(p => p.getBoundingClientRect()));
-  const top = Math.min(...legs.map(r => r.top)), bottom = Math.max(...legs.map(r => r.bottom));
-  check("route is drawn above the sheet, not under it", bottom <= (await box("#panel")).y + 4 && top >= 0, `route ${top}-${bottom}, sheet at ${(await box("#panel")).y}`);
-  await shot("2-route");
+  for (const [label, device] of [["iPhone 15 Pro", devices["iPhone 15 Pro"]], ["Pixel 7 (Android)", devices["Pixel 7"]]]) {
+    const { ctx, page } = await open(device, "?weather=clear&time=day&noanim=1");
+    const vw = device.viewport.width, vh = device.viewport.height;
+    const tag = label + ": ";
+    check(tag + "no sideways scrolling", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const bar = await box(page, "#statusbar");
+    check(tag + "status bar sits at the bottom of the screen", Math.abs(bar.b - vh) < 2 && bar.w >= vw - 1, JSON.stringify(bar));
+    check(tag + "no details sheet until asked for", (await sheet(page)) === "closed" && !(await page.isVisible("#tab-route .segmented")));
+    const small = await page.$$eval("button, .chip, .map-controls button", els => els.filter(e => e.offsetParent && getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 32).map(e => e.id || e.className));
+    check(tag + "buttons are big enough to tap", small.length === 0, small.join(", "));
+    const fonts = await page.$$eval('input:not([type="radio"]):not([type="file"]):not([type="checkbox"]), textarea, select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
+    check(tag + "inputs are 16px or more, so the phone does not zoom in", fonts.every(s => s >= 16), fonts.join(","));
+    if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-1-idle.png`) });
 
-  // drag the sheet up to full, then flick it back down
-  const g = await box("#sheet-grab");
-  await page.mouse.move(g.x + g.w / 2, g.y + g.h / 2);
-  await page.mouse.down();
-  await page.mouse.move(g.x + g.w / 2, 120, { steps: 8 });
-  await page.mouse.up();
-  await settle();
-  check("dragging the handle up opens the sheet fully", (await page.$eval("#panel", e => e.dataset.sheet)) === "full");
-  await page.click("#sheet-grab");
-  await settle();
-  check("tapping the handle when full drops it to peek", (await page.$eval("#panel", e => e.dataset.sheet)) === "peek");
-  await page.tap("#start");
-  await settle();
-  check("typing opens the sheet fully, above the keyboard", (await page.$eval("#panel", e => e.dataset.sheet)) === "full");
-  await page.evaluate(() => document.activeElement.blur());
+    // taps with a wobbling finger still pick buildings (this used to be read as a tiny pan on Android)
+    await page.click("#zoom-fit"); await page.waitForTimeout(500);
+    await wobblyTap(page, ...(await nodeCentre(page, "RCH")));
+    await wobblyTap(page, ...(await nodeCentre(page, "MC")));
+    check(tag + "wobbly finger taps pick From and To", (await page.inputValue("#start")) === "RCH" && (await page.inputValue("#end")) === "MC",
+      `${await page.inputValue("#start")} / ${await page.inputValue("#end")}`);
+    await page.waitForTimeout(400);
+    check(tag + "the route appears without anything popping up", (await page.$$(".route-leg")).length > 0 && (await sheet(page)) === "closed");
+    check(tag + "the status bar carries the route", /min to MC/.test(await page.textContent("#sb-title")) && /Steps/.test(await page.textContent("#sb-action")));
+    const legs = await page.$$eval(".route-leg", ps => ps.map(p => p.getBoundingClientRect()));
+    const barTop = (await box(page, "#statusbar")).y, cardBottom = (await box(page, "#route-form")).b;
+    check(tag + "route is drawn between the search card and the status bar",
+      Math.max(...legs.map(r => r.bottom)) <= barTop + 4 && Math.min(...legs.map(r => r.top)) >= cardBottom - 4);
+    if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-2-route.png`) });
 
-  // ---- installed app on a Dynamic Island iPhone (simulated with ?island=1)
-  await page.goto(`${base}?weather=snow&time=night&island=1&from=RCH&to=MC`);
-  await page.waitForTimeout(3300);                    // let the arrival announcement finish
-  check("island mode is on", (await page.evaluate(() => document.documentElement.dataset.island)) === "island");
-  const pill = await box("#island");
-  check("compact pill sits over the hardware island (top 11 px, 37 px tall)", Math.abs(pill.y - 11) < 1 && Math.abs(pill.h - 37) < 1, JSON.stringify(pill));
-  check("pill is centred", Math.abs(pill.x + pill.w / 2 - vw / 2) < 1, JSON.stringify(pill));
-  // iOS keeps drawing the clock (about x 24-92) and signal/Wi-Fi/battery (from about x 291) level with the island
-  check("pill stays between the clock and the status icons", pill.x >= 98 && pill.r <= 294, JSON.stringify(pill));
-  check("compact pill text is not clipped next to the camera", await page.$$eval("#isl-lead, #isl-trail", els => els.every(e => e.scrollWidth <= e.clientWidth + 1)));
-  check("status bar strip stays dark so the white clock is readable", await page.$eval(".topbar", e => {
-    const s = getComputedStyle(e, "::before"), [r, g, b] = s.backgroundColor.match(/[0-9]+/g).map(Number);
-    return parseFloat(s.height) >= 59 && r + g + b < 120;
-  }));
-  check("content flanks the camera, never under it", await page.evaluate(() => {
-    const gap = document.querySelector(".isl-gap").getBoundingClientRect(), mid = innerWidth / 2;
-    return gap.width === 126 && Math.abs(gap.left + 63 - mid) < 1;
-  }));
-  check("topbar clears the status bar", (await box(".topbar")).y === 0 && (await page.$eval(".topbar", e => parseFloat(getComputedStyle(e).paddingTop))) >= 59);
-  await shot("3-island");
-  await page.tap("#island-pill");
-  await settle();
-  const drop = await box("#island-body"), still = await box("#island-pill");
-  check("tapping the pill drops a card down from it", drop.w > 360 && drop.h > 150, JSON.stringify(drop));
-  check("the card starts below the status bar, not over the clock and battery", drop.y >= 50, JSON.stringify(drop));
-  check("the pill itself stays the same size over the camera", Math.abs(still.w - pill.w) < 1 && Math.abs(still.h - 37) < 1, JSON.stringify(still));
-  check("expanded card shows the route details", /RCH → MC/.test(await page.textContent("#island-body")) && /All indoors|all indoors/.test(await page.textContent("#island-body")));
-  await shot("4-island-expanded");
-  await page.touchscreen.tap(20, drop.b + 16);                  // just below the card, on the map
-  await settle();
-  check("tapping elsewhere collapses it", !(await page.isVisible("#island-body")));
-  await page.click("#island-pill"); await settle();
-  await page.click('#island-body .isl-btn:has-text("End")');
-  await settle();
-  check("End in the card clears the route", !(await page.$(".route-card")));
-  check("idle pill shows the weather", (await page.$eval("#island", e => e.dataset.kind)) === "idle");
+    // a real drag still pans the map
+    const before = await page.$eval("#map", e => e.getAttribute("viewBox"));
+    await page.mouse.move(vw / 2, vh / 2); await page.mouse.down(); await page.mouse.move(vw / 2 + 80, vh / 2 + 40, { steps: 6 }); await page.mouse.up();
+    check(tag + "dragging pans the map", (await page.$eval("#map", e => e.getAttribute("viewBox"))) !== before);
 
-  // next class from a saved schedule (clock fixed to a Wednesday at 11:25)
-  await page.evaluate(() => localStorage.setItem("uwtm-schedule", window.UW_SAMPLE_SCHEDULE));
-  await page.clock.setFixedTime(new Date(2026, 0, 7, 11, 25));
-  await page.reload();
-  await settle();
-  check("pill counts down to the next class", (await page.$eval("#island", e => e.dataset.kind)) === "class" && /^5m$/.test((await page.textContent("#isl-trail")).trim()) && /E7/.test(await page.textContent("#island-body")),
-    await page.textContent("#island-pill"));
-  await page.tap("#island-pill"); await settle();
-  check("class card says when to leave", /MATH 239/.test(await page.textContent("#island-body")) && /leave by/i.test(await page.textContent("#island-body")), await page.textContent("#island-body"));
-  await shot("5-class");
-  await page.click('#island-body .isl-btn:has-text("Route there")');
-  await settle();
-  check("Route there plans the walk from the last class", (await page.inputValue("#start")) === "MC" && (await page.inputValue("#end")) === "E7" && !!(await page.$(".route-card")));
-  await page.evaluate(() => localStorage.clear());
+    // the sheet opens on request and can grow, shrink and close
+    await page.tap("#sb-action");
+    await page.waitForTimeout(450);
+    check(tag + "Steps opens the details sheet above the status bar", (await sheet(page)) === "half" && (await box(page, "#panel")).b <= (await box(page, "#statusbar")).y + 2);
+    check(tag + "the steps are in the sheet", await page.isVisible(".route-card .steps"));
+    check(tag + "the search card steps aside while the sheet is open", !(await page.isVisible("#route-form")));
+    if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-3-sheet.png`) });
+    await page.tap("#sheet-grab"); await page.waitForTimeout(450);
+    check(tag + "tapping the handle makes it full height", (await sheet(page)) === "full");
+    const g = await box(page, "#sheet-grab");
+    await page.mouse.move(g.x + g.w / 2, g.y + g.h / 2); await page.mouse.down();
+    await page.mouse.move(g.x + g.w / 2, g.y + 160, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(450);
+    check(tag + "dragging the handle down shrinks it", (await sheet(page)) === "half");
+    await page.tap("#panel-close"); await page.waitForTimeout(450);
+    check(tag + "close hides the sheet and keeps the route", (await sheet(page)) === "closed" && (await page.$$(".route-leg")).length > 0 && await page.isVisible("#route-form"));
+    await ctx.close();
+  }
 
-  // ---- other phones: different status bar heights, notches, punch-holes, landscape
-  // (safe areas are simulated with ?safetop= and ?standalone=; nothing should overlap the system status bar)
+  // ---- other phones: notches, punch-holes, landscape; nothing should be hidden behind them
   const SCENARIOS = [
-    { name: "notch iPhone 13, installed", vp: [390, 664], q: "standalone=1&safetop=47", mode: "float", top: 47 },
-    { name: "iPhone 16 Pro, installed", vp: [402, 712], q: "standalone=1&safetop=62", mode: "island", top: 62 },
-    { name: "iPhone 15 Pro Max, installed", vp: [430, 739], q: "standalone=1&safetop=59", mode: "island", top: 59 },
-    { name: "Android phone in Chrome", vp: [412, 839], q: "", mode: "float", top: 0, mobileUA: true },
-    { name: "Android phone, installed (status bar outside the page)", vp: [412, 839], q: "standalone=1&safetop=0", mode: "float", top: 0, mobileUA: true },
-    { name: "iPhone in landscape", vp: [852, 393], q: "standalone=1&safetop=0", mode: "off", top: 0 }
+    { name: "notch iPhone 13", vp: [390, 664], ua: devices["iPhone 13"].userAgent },
+    { name: "iPhone 16 Pro", vp: [402, 712], ua: devices["iPhone 15 Pro"].userAgent },
+    { name: "small Android", vp: [360, 640], ua: devices["Galaxy S9+"].userAgent },
+    { name: "phone in landscape", vp: [852, 393], ua: devices["iPhone 15 Pro"].userAgent }
   ];
   for (const s of SCENARIOS) {
-    const c2 = await browser.newContext({ viewport: { width: s.vp[0], height: s.vp[1] }, hasTouch: true, isMobile: s.vp[0] < 820,
-      userAgent: s.mobileUA ? devices["Pixel 7"].userAgent : iphone.userAgent, deviceScaleFactor: 2 });
-    await c2.route("https://api.open-meteo.com/**", r => r.abort());
-    const p2 = await c2.newPage();
-    await p2.goto(`${base}?weather=rain&time=day&from=RCH&to=MC&${s.q}`);
-    await p2.waitForTimeout(3300);
-    const r2 = await p2.evaluate(() => {
-      const rect = sel => { const e = document.querySelector(sel); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right, shown: !!e.offsetParent || getComputedStyle(e).position === "fixed" && !e.hidden }; };
-      return { mode: document.documentElement.dataset.island, overflow: document.documentElement.scrollWidth > innerWidth + 1,
-        pill: rect("#island"), topbar: rect(".topbar"), brand: rect(".brand"), hidden: document.querySelector("#island").hidden };
+    const ctx = await browser.newContext({ viewport: { width: s.vp[0], height: s.vp[1] }, hasTouch: true, isMobile: s.vp[0] < 820, userAgent: s.ua, deviceScaleFactor: 2 });
+    await ctx.route("https://api.open-meteo.com/**", r => r.abort());
+    const page = await ctx.newPage();
+    await page.goto(`${base}?weather=rain&time=day&from=RCH&to=MC&noanim=1`);
+    await page.waitForTimeout(700);
+    const r = await page.evaluate(() => {
+      const rect = s => document.querySelector(s).getBoundingClientRect();
+      const bar = rect("#statusbar"), card = rect("#route-form"), top = rect(".topbar");
+      return { overflow: document.documentElement.scrollWidth > innerWidth + 1, bar: { top: bar.top, bottom: bar.bottom, left: bar.left, right: bar.right },
+        card: { top: card.top, bottom: card.bottom }, topbar: top.bottom, w: innerWidth, h: innerHeight, legs: document.querySelectorAll(".route-leg").length };
     });
     const tag = s.name + ": ";
-    check(tag + `uses ${s.mode} mode`, r2.mode === s.mode, r2.mode);
-    check(tag + "no sideways scrolling", !r2.overflow);
-    check(tag + "top bar content sits below the status bar", r2.brand.y >= s.top, JSON.stringify(r2.brand));
-    if (s.mode === "island") {
-      check(tag + "pill sits on the camera, 48 px above the safe-area edge", Math.abs(r2.pill.y - (s.top - 48)) < 1, JSON.stringify(r2.pill));
-      check(tag + "pill fits between the clock and status icons", r2.pill.w <= 192.5 && Math.abs(r2.pill.x + r2.pill.w / 2 - s.vp[0] / 2) < 1);
-      await p2.tap("#island-pill"); await p2.waitForTimeout(700);
-      const card2 = await p2.$eval("#island-body", e => e.getBoundingClientRect().top);
-      check(tag + "expanded card stays below the status bar", card2 >= s.top - 8, String(card2));
-    } else if (s.mode === "float") {
-      check(tag + "pill floats below the top bar, clear of any notch or punch-hole", !r2.hidden && r2.pill.y >= r2.topbar.b, JSON.stringify(r2.pill));
-    } else {
-      check(tag + "pill is off and the side panel layout is used", r2.hidden && (await p2.$eval("#panel", e => getComputedStyle(e).position)) !== "absolute");
-    }
-    await c2.close();
+    check(tag + "no sideways scrolling", !r.overflow);
+    check(tag + "status bar fully on screen", r.bar.bottom <= r.h + 1 && r.bar.left >= 0 && r.bar.right <= r.w + 1, JSON.stringify(r.bar));
+    check(tag + "search card sits below the top bar", r.card.top >= r.topbar, JSON.stringify(r.card));
+    check(tag + "route is drawn", r.legs > 0);
+    await ctx.close();
   }
 
   // ---- installable app files
+  const { ctx, page } = await open(devices["iPhone 15 Pro"], "");
   const manifest = await (await page.request.get(base + "manifest.webmanifest")).json();
   check("manifest has name, standalone display and icons", manifest.display === "standalone" && manifest.icons.some(i => i.sizes === "512x512"));
   for (const i of manifest.icons) check(`icon ${i.src} exists`, (await page.request.get(base + i.src)).ok());
   check("apple touch icon exists", (await page.request.get(base + "icons/apple-touch-icon.png")).ok());
-  check("iOS home-screen meta tags", await page.evaluate(() => !!document.querySelector('meta[name="apple-mobile-web-app-capable"]') && /viewport-fit=cover/.test(document.querySelector('meta[name="viewport"]').content)));
-  await page.goto(base);
+  check("home-screen meta tags", await page.evaluate(() => !!document.querySelector('meta[name="apple-mobile-web-app-capable"]') && /viewport-fit=cover/.test(document.querySelector('meta[name="viewport"]').content)));
   const sw = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return !!r.active; });
   check("service worker installs", sw);
   await ctx.setOffline(true);
@@ -192,6 +148,7 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.waitForSelector(".node");
   check("app opens offline after the first visit", (await page.$$(".node")).length > 30);
   await ctx.setOffline(false);
+  await ctx.close();
 
   check("no script errors", errors.length === 0, errors.join(" | "));
   await browser.close();

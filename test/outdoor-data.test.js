@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const { data, net } = require("./helpers.js");
 
 const len = pts => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
-const straight = e => Math.hypot(data.codes[e.a].c[0] - data.codes[e.b].c[0], data.codes[e.a].c[1] - data.codes[e.b].c[1]);
+const places = Object.fromEntries((data.places || []).map(p => [p.code, p]));
+const at = c => data.codes[c] ? data.codes[c].c : places[c].xy;     // building centre or transit stop
+const straight = e => Math.hypot(at(e.a)[0] - at(e.b)[0], at(e.a)[1] - at(e.b)[1]);
 
 test("all four curated outdoor links have a footpath route", () => {
   for (const [a, b] of net.OUTSIDE_LINKS) {
@@ -15,10 +17,10 @@ test("all four curated outdoor links have a footpath route", () => {
   }
 });
 
-test("each outdoor link runs from one building centre to the other", () => {
+test("each outdoor link runs from one building centre (or stop) to the other", () => {
   for (const e of data.outdoor) {
-    assert.deepEqual(e.pts[0], data.codes[e.a].c, `${e.a}-${e.b} start`);
-    assert.deepEqual(e.pts.at(-1), data.codes[e.b].c, `${e.a}-${e.b} end`);
+    assert.deepEqual(e.pts[0], at(e.a), `${e.a}-${e.b} start`);
+    assert.deepEqual(e.pts.at(-1), at(e.b), `${e.a}-${e.b} end`);
   }
 });
 
@@ -69,6 +71,22 @@ test("each walk records its outside part, which excludes the indoor walk to each
 test("the covered Two Row Path beside ESC is walkable, so MC and RCH get a direct walk", () => {
   const e = data.outdoor.find(o => net.key(o.a, o.b) === net.key("MC", "RCH"));
   assert.ok(e && e.len < 450, `MC-RCH ${e && e.len}`);
+});
+
+test("transit stops are places you can walk to", () => {
+  for (const code of ["ION", "UWS", "GRT-EV3"]) {
+    assert.ok(places[code], code);
+    assert.ok(data.outdoor.some(e => e.a === code || e.b === code), `${code} has walks`);
+  }
+  // no stop-to-stop walks, and a stop has no inside: the outdoor part is the whole walk on its side
+  for (const e of data.outdoor) assert.ok(!(places[e.a] && places[e.b]), `${e.a}-${e.b}`);
+});
+
+test("Village 1 and Claudette Millar Hall are on the map with outdoor walks", () => {
+  for (const c of ["V1", "CMH"]) {
+    assert.ok(data.codes[c], c);
+    assert.ok(data.outdoor.some(e => e.a === c || e.b === c), c);
+  }
 });
 
 test("no outdoor link touches a closed building", () => {

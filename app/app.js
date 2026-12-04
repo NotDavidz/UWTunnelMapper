@@ -1,4 +1,5 @@
-// UI wiring for the tunnel mapper: directions, class schedule, weather and legacy mode.
+// UI wiring for the tunnel mapper: search fields, the pop-up panel (directions and classes), the status bar,
+// location, weather and legacy mode.
 (function () {
   const $ = sel => document.querySelector(sel);
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -7,11 +8,13 @@
     set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
   };
 
-  const data = window.CAMPUS_DATA, net = window.UWNetwork, W = window.UWWeather, R = window.UWRouting, S = window.UWSchedule;
+  const data = window.CAMPUS_DATA, net = window.UWNetwork, W = window.UWWeather, R = window.UWRouting, S = window.UWSchedule, L = window.UWLocate;
   const graph = R.createGraph(data, net);
   const NICE_FACTOR = 1.1;                                 // at or below this outdoor weight, it counts as good walking weather
-  const nameOf = c => (data.codes[c] && data.codes[c].name) || c;
+  const nameOf = c => (data.codes[c] && data.codes[c].name) || (graph.places[c] && graph.places[c].name) || c;
   const query = new URLSearchParams(location.search);
+  const phone = matchMedia("(max-width: 820px)");
+  const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m) + " m";
 
   const state = {
     live: null,                                            // conditions from the weather service
@@ -19,23 +22,25 @@
     conditions: { weather: "clear", time: W.timeFromClock(new Date()) },
     mode: "weather",
     lastRoute: null,                                       // { start, end } of the shown route
-    schedule: null, day: null, scheduleView: "day"
+    lastResult: null,                                      // the route itself
+    schedule: null, day: null, scheduleView: "day",
+    loc: null, locError: null                              // { xy, acc } from the GPS, when turned on
   };
 
   // ------------------------------------------------------------------ map
-  const map = UWMap.createMap($("#map"), data, graph, { onPick: pickBuilding });
+  const map = UWMap.createMap($("#map"), data, graph, { onPick: pickBuilding, floorShort: net.floorShort, animate: query.get("noanim") !== "1" });
   $("#zoom-in").onclick = () => map.zoomIn();
   $("#zoom-out").onclick = () => map.zoomOut();
   $("#zoom-fit").onclick = () => map.fit();
 
-  // building suggestions
-  $("#building-list").innerHTML = graph.codes.filter(c => !graph.closed(c))
+  // suggestions: buildings, then transit stops
+  $("#building-list").innerHTML = [...graph.codes.filter(c => !graph.closed(c)), ...graph.placeCodes]
     .map(c => `<option value="${c}">${esc(nameOf(c))}</option>`).join("");
 
   // ------------------------------------------------------------------ conditions
   function currentModel() { return R.costModel(state.mode, state.conditions); }
 
-  function setConditions(next, source) {
+  function setConditions(next) {
     const c = W.normalize({ ...state.conditions, ...next });
     state.conditions = { ...state.conditions, ...c };
     document.body.dataset.weather = c.weather;
@@ -59,8 +64,7 @@
 
   function applyOverride() {
     const o = state.override, live = state.live || { weather: "clear", time: W.timeFromClock(new Date()) };
-    setConditions({ weather: o.weather === "auto" ? live.weather : o.weather, time: o.time === "auto" ? live.time : o.time },
-      o.weather === "auto" && o.time === "auto" ? "live" : "manual");
+    setConditions({ weather: o.weather === "auto" ? live.weather : o.weather, time: o.time === "auto" ? live.time : o.time });
   }
 
   async function loadLiveWeather() {
@@ -83,56 +87,74 @@
   $("#wx-weather").onchange = e => { state.override.weather = e.target.value; applyOverride(); };
   $("#wx-time").onchange = e => { state.override.time = e.target.value; applyOverride(); };
 
-  // ------------------------------------------------------------------ directions
-  const startIn = $("#start"), endIn = $("#end"), findBtn = $("#find");
+  // ------------------------------------------------------------------ search fields
+  const startIn = $("#start"), endIn = $("#end"), msg = $("#field-msg");
 
-  function check(input, msgEl) {
+  function check(input) {
     const v = input.value.trim().toUpperCase().split(/\s/)[0];
-    let ok = false, msg = "", cls = "";
+    let ok = false, problem = "";
     if (!v) { /* empty */ }
-    else if (!graph.adj[v]) { msg = "Not a building on the tunnel map"; cls = "bad"; }
-    else if (graph.closed(v)) { msg = `${v} is closed right now`; cls = "bad"; }
-    else { ok = true; msg = nameOf(v); cls = "good"; }
-    msgEl.textContent = msg;
-    msgEl.className = "field-msg " + cls;
-    input.parentElement.classList.toggle("invalid", cls === "bad");
+    else if (!graph.adj[v]) problem = `${v} is not a building or stop on the map`;
+    else if (graph.closed(v)) problem = `${v} is closed right now`;
+    else ok = true;
+    input.parentElement.classList.toggle("invalid", !!problem);
     input.parentElement.classList.toggle("valid", ok);
-    return ok ? v : null;
+    input.parentElement.querySelector(".field-clear").hidden = !input.value;
+    return { code: ok ? v : null, problem };
   }
   function validate() {
-    const a = check(startIn, $("#start-msg")), b = check(endIn, $("#end-msg"));
-    findBtn.disabled = !(a && b && a !== b);
-    if (a && b && a === b) { $("#end-msg").textContent = "Start and destination are the same"; $("#end-msg").className = "field-msg bad"; }
-    return { a, b };
+    const a = check(startIn), b = check(endIn);
+    let text = a.problem || b.problem;
+    if (!text && a.code && b.code && a.code === b.code) text = "Start and destination are the same";
+    msg.textContent = text;
+    msg.hidden = !text;
+    return { a: a.code, b: b.code };
   }
-  startIn.addEventListener("input", validate);
-  endIn.addEventListener("input", validate);
+  // find the route as soon as both fields hold valid, different places
+  let typingTimer = null;
+  const autoRoute = () => {
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => {
+      const { a, b } = validate();
+      if (a && b && a !== b && !(state.lastRoute && state.lastRoute.start === a && state.lastRoute.end === b)) findRoute(a, b);
+    }, 250);
+  };
+  startIn.addEventListener("input", () => { validate(); autoRoute(); });
+  endIn.addEventListener("input", () => { validate(); autoRoute(); });
+  $("#route-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const { a, b } = validate();
+    if (a && b && a !== b) findRoute(a, b);
+    else if (document.activeElement === startIn) endIn.focus();
+  });
+  for (const btn of document.querySelectorAll(".field-clear")) btn.onclick = () => {
+    $("#" + btn.dataset.for).value = "";
+    validate();
+    if (state.lastRoute) clearRoute(false);
+    $("#" + btn.dataset.for).focus();
+  };
+  $("#swap").onclick = () => { [startIn.value, endIn.value] = [endIn.value, startIn.value]; const { a, b } = validate(); if (a && b && a !== b) findRoute(a, b); };
 
   function pickBuilding(code) {
-    showTab("route");
     if (!startIn.value || (startIn.value && endIn.value)) {
       if (startIn.value && endIn.value) { startIn.value = code; endIn.value = ""; }
       else startIn.value = code;
     } else endIn.value = code;
     const { a, b } = validate();
     if (a && b && a !== b) findRoute(a, b);
-    else { map.clearRoute(); $("#route-result").innerHTML = ""; }
+    else if (state.lastRoute) clearRoute(false);
   }
 
-  $("#swap").onclick = () => { [startIn.value, endIn.value] = [endIn.value, startIn.value]; const { a, b } = validate(); if (state.lastRoute && a && b) findRoute(a, b); };
-  $("#route-form").addEventListener("submit", e => { e.preventDefault(); const { a, b } = validate(); if (a && b && a !== b) findRoute(a, b); });
-  $("#clear").onclick = clearRoute;
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", e => { state.mode = e.target.value; rerender(); });
-
-  function clearRoute() {
-    startIn.value = ""; endIn.value = "";
+  function clearRoute(clearFields = true) {
+    if (clearFields) { startIn.value = ""; endIn.value = ""; }
     validate();
     state.lastRoute = null;
+    state.lastResult = null;
     $("#route-result").innerHTML = "";
     map.clearRoute();
     history.replaceState(null, "", location.pathname + queryString({ from: null, to: null }));
-    state.lastResult = null;
-    updateIsland();
+    if (panelTab() === "route") closePanel();
+    updateStatus();
   }
 
   function queryString(changes) {
@@ -142,7 +164,11 @@
     return s ? "?" + s : "";
   }
 
-  const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m) + " m";
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", e => { state.mode = e.target.value; rerender(); });
+
+  // ------------------------------------------------------------------ directions
+  const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
+  const floorName = f => net.floorName(f);
 
   function findRoute(a, b, quiet = false) {
     state.lastRoute = { start: a, end: b };
@@ -152,28 +178,32 @@
     const out = $("#route-result");
     if (!r) {
       map.clearRoute();
+      state.lastResult = null;
       out.innerHTML = `<div class="card card-error">No route between ${esc(a)} and ${esc(b)} (check closures).</div>`;
-      state.lastResult = null; updateIsland();
+      updateStatus();
       return;
     }
-    if (!quiet) sheetTo("half");
+    state.lastResult = r;
+    // a route pops the details panel up on a computer; on a phone the status bar carries it (tap for steps)
+    if (!quiet && !phone.matches) openPanel("route", false);
+    else if (panelTab() !== "route" && panelOpen()) showTab("route", false);
+    layoutInsets();
     map.showRoutes([r]);
     const shortest = R.route(graph, a, b, R.costModel("shortest"));
     const factor = model.outdoorFactor;
     let note = "";
     const extra = shortest ? r.distance - shortest.distance : 0;
-    const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
     if (state.mode === "weather" && extra > 0 && r.outdoorDistance < shortest.outdoorDistance) {
-      // longer, but less of it outside
       const why = factor > NICE_FACTOR ? `to keep you inside (${esc(W.describe(state.conditions).toLowerCase())})` : "but keeps you inside more";
       note = `Shortest walk is ${fmtM(shortest.distance)} with ${fmtM(shortest.outdoorDistance)} outdoors. This route is ${fmtM(extra)} longer ${why}.`;
     } else if (state.mode === "weather" && extra > 0 && r.timesOutside < shortest.timesOutside) {
-      // longer, but fewer trips in and out (stairs and doors)
       note = `Shortest walk is ${fmtM(shortest.distance)} but goes outside ${times(shortest.timesOutside)}. This route is ${fmtM(extra)} longer and goes outside ${times(r.timesOutside)}, so fewer stairs and doors.`;
+    } else if (state.mode === "weather" && extra > 0 && r.floorsClimbed < shortest.floorsClimbed) {
+      note = `Shortest walk is ${fmtM(shortest.distance)} but climbs ${shortest.floorsClimbed} floor${shortest.floorsClimbed === 1 ? "" : "s"}. This route is ${fmtM(extra)} longer with fewer stairs.`;
     } else if (state.mode === "weather" && factor <= NICE_FACTOR && r.outdoorDistance > 0) {
       note = "Nice out, so this route takes the outdoor shortcut. Pick “Stay inside” to avoid it.";
     } else if (state.mode === "indoor" && r.outdoorDistance > 0) {
-      note = "There is no fully indoor way between these buildings, so this route goes outside as little as it can.";
+      note = "There is no fully indoor way between these places, so this route goes outside as little as it can.";
     }
     out.innerHTML = `
       <div class="card route-card">
@@ -183,41 +213,52 @@
             ? `${fmtM(r.outdoorDistance)} outdoors · ${r.timesOutside === 1 ? "out once" : `out ${r.timesOutside}×`}` : "All indoors"}</span>
         </div>
         ${note ? `<p class="note">${note}</p>` : ""}
-        <ol class="steps">
-          <li class="step step-start"><span class="step-dot dot-start"></span><b>${esc(a)}</b> <span class="muted">${esc(nameOf(a))}</span></li>
-          ${r.legs.map((l, i) => {
-            const prevOut = i > 0 && r.legs[i - 1].kind === "outdoor", nextOut = r.legs[i + 1] && r.legs[i + 1].kind === "outdoor";
-            const how = l.kind === "outdoor"
-              ? `${prevOut ? "Keep walking outside" : "Go outside, walk"} ${fmtM(l.walk)}${nextOut ? "" : ", then back in"}`
-              : `Tunnel / bridge · ${fmtM(l.len)}`;
-            const passing = l.kind === "outdoor" && nextOut;
-            return `
-            <li class="step step-${l.kind}" tabindex="0" data-from="${l.from}" data-to="${l.to}">
-              <span class="step-line"></span>
-              <span class="step-how">${how}</span>
-            </li>
-            <li class="step"><span class="step-dot${l.to === b ? " dot-end" : ""}"></span><b>${esc(l.to)}</b> <span class="muted">${passing ? "walk past, or through the ground floor" : esc(nameOf(l.to))}</span></li>`;
-          }).join("")}
-        </ol>
+        <ol class="steps">${stepsHtml(r)}</ol>
       </div>`;
     for (const li of out.querySelectorAll(".step[data-from]")) {
       const on = () => map.highlightLeg(li.dataset.from, li.dataset.to), off = () => map.highlightLeg(null, null);
       li.addEventListener("mouseenter", on); li.addEventListener("focus", on);
       li.addEventListener("mouseleave", off); li.addEventListener("blur", off);
     }
-    state.lastResult = r;
-    updateIsland();
-    if (!quiet) island.alert();
-    if (!quiet && phone.matches) requestAnimationFrame(() => panel.scrollTo({ top: out.offsetTop + 16 - grab.offsetHeight - $(".tabs").offsetHeight - 10, behavior: "smooth" }));
+    updateStatus();
+  }
+
+  // step-by-step list: buildings, the walk or tunnel between them, and any stairs on the way
+  function stepsHtml(r) {
+    const climbs = [...r.climbs];
+    const stairsAt = code => {
+      const i = climbs.findIndex(c => c.code === code);
+      if (i < 0) return "";
+      const c = climbs.splice(i, 1)[0], n = Math.abs(c.to - c.from);
+      return `<li class="step step-stairs"><span class="step-line"></span><span class="step-how">Stairs ${c.to > c.from ? "up" : "down"} ${n} floor${n === 1 ? "" : "s"}: ${floorName(c.from)} to ${floorName(c.to)}</span></li>`;
+    };
+    const stop = (code, cls, extra) => `<li class="step"><span class="step-dot${cls}"></span><b>${esc(code)}</b> <span class="muted">${extra || esc(nameOf(code))}</span></li>`;
+    let html = stop(r.start, " dot-start");
+    r.legs.forEach((l, i) => {
+      const prevOut = i > 0 && r.legs[i - 1].kind === "outdoor", nextOut = r.legs[i + 1] && r.legs[i + 1].kind === "outdoor";
+      html += stairsAt(l.from);
+      let how;
+      if (l.kind === "outdoor") {
+        const intoStop = graph.isPlace(l.to), fromStop = graph.isPlace(l.from);
+        how = `${prevOut || fromStop ? "Walk outside" : "Go outside, walk"} ${fmtM(l.walk)}${nextOut || intoStop ? "" : ", then back in"}`;
+      } else {
+        const floors = l.fromFloor != null && l.toFloor != null ? ` · ${floorName(l.fromFloor)} to ${floorName(l.toFloor)}` : "";
+        how = `${floors ? "Bridge / tunnel" : "Tunnel / bridge"} · ${fmtM(l.len)}${floors}`;
+      }
+      html += `<li class="step step-${l.kind}" tabindex="0" data-from="${l.from}" data-to="${l.to}"><span class="step-line"></span><span class="step-how">${how}</span></li>`;
+      const passing = l.kind === "outdoor" && nextOut;
+      html += stop(l.to, l.to === r.end ? " dot-end" : "", passing ? (graph.isPlace(l.to) ? "walk past the stop" : "walk past, or through the ground floor") : "");
+    });
+    return html;
   }
 
   // ------------------------------------------------------------------ schedule
   function loadSchedule(text, persist = true) {
     const parsed = S.parse(text);
-    const msg = $("#schedule-result");
+    const box = $("#schedule-result");
     if (!parsed.classes.length) {
       state.schedule = null;
-      msg.innerHTML = `<div class="card card-error">No classes found. Copy the whole Class Schedule page from Quest (Ctrl+A, Ctrl+C) and paste it in, or upload an .ics file.</div>`;
+      box.innerHTML = `<div class="card card-error">No classes found. Copy the whole Class Schedule page from Quest (Ctrl+A, Ctrl+C) and paste it in, or upload an .ics file.</div>`;
       return;
     }
     state.schedule = parsed;
@@ -240,7 +281,7 @@
     e.target.value = "";
   };
 
-  const onScheduleTab = () => document.body.dataset.tab === "schedule";
+  const onScheduleTab = () => panelOpen() && panelTab() === "schedule";
   function renderSchedule() {
     const sc = state.schedule, out = $("#schedule-result");
     if (!sc) return;
@@ -271,7 +312,7 @@
       body = plan.meetings.length ? `<ol class="timeline">${items.join("")}</ol>` : `<p class="muted">No classes on ${S.DAY_NAMES[state.day]}.</p>`;
       const routes = plan.steps.filter(s => s.route).map(s => s.route);
       const stops = plan.meetings.map(m => m.building).filter(b => b && graph.adj[b]).filter((b, i, a) => b !== a[i - 1]);
-      if (!onScheduleTab()) { /* the map belongs to the Directions tab */ } else if (routes.length || stops.length) map.showRoutes(routes, { stops, numbered: true }); else map.clearRoute();
+      if (onScheduleTab()) { layoutInsets(); if (routes.length || stops.length) map.showRoutes(routes, { stops, numbered: true }); else map.clearRoute(); }
     } else {
       const t = plan.tree;
       body = t.codes.length < 2
@@ -279,7 +320,7 @@
         : `<p class="small">The shortest set of walks that links all ${t.codes.length} of your buildings: <b>${fmtM(t.distance)}</b> in total. Learn these and you can get between any two of your classes.</p>
            <ul class="tree-list">${t.edges.map(e => `<li><b>${esc(e.start)}</b> ↔ <b>${esc(e.end)}</b> <span class="muted">${fmtM(e.distance)}${e.outdoorDistance ? ` · ${fmtM(e.outdoorDistance)} outside` : ""}</span></li>`).join("")}</ul>
            ${t.unreachable.length ? `<p class="warn small">Not reachable: ${t.unreachable.map(esc).join(", ")}</p>` : ""}`;
-      if (!onScheduleTab()) { /* the map belongs to the Directions tab */ } else if (t.edges.length) map.showRoutes(t.edges, { stops: t.codes }); else map.clearRoute();
+      if (onScheduleTab()) { layoutInsets(); if (t.edges.length) map.showRoutes(t.edges, { stops: t.codes }); else map.clearRoute(); }
     }
     const offMap = [...new Set(sc.classes.flatMap(c => c.meetings.map(m => m.building)).filter(b => b && !graph.adj[b]))];
     out.innerHTML = `
@@ -299,28 +340,213 @@
     for (const b of out.querySelectorAll(".chip")) b.onclick = () => { state.day = b.dataset.day; renderSchedule(); };
     for (const r of out.querySelectorAll('input[name="sview"]')) r.onchange = e => { state.scheduleView = e.target.value; renderSchedule(); };
     $("#sched-edit").onclick = () => { $("#schedule-input").hidden = false; $("#schedule-text").focus(); };
-    $("#sched-forget").onclick = () => { store.set("uwtm-schedule", null); state.schedule = null; out.innerHTML = ""; $("#schedule-text").value = ""; $("#schedule-input").hidden = false; map.clearRoute(); updateIsland(); };
-    updateIsland();
+    $("#sched-forget").onclick = () => { store.set("uwtm-schedule", null); state.schedule = null; out.innerHTML = ""; $("#schedule-text").value = ""; $("#schedule-input").hidden = false; map.clearRoute(); updateStatus(); };
+    updateStatus();
   }
 
-  // ------------------------------------------------------------------ tabs, rerender
-  function showTab(name) {
+  // ------------------------------------------------------------------ the pop-up panel
+  // Hidden until there is something to show. On a computer it slides in from the right; on a phone it is a
+  // sheet that rises above the status bar (tap or drag the handle for half or full height).
+  const panel = $("#panel"), appEl = $("#app"), grab = $("#sheet-grab");
+  const panelOpen = () => panel.dataset.open === "true";
+  const panelTab = () => document.body.dataset.tab;
+
+  function showTab(name, redraw = true) {
     const isRoute = name === "route";
     $("#tab-route").hidden = !isRoute; $("#tab-schedule").hidden = isRoute;
     $("#tab-btn-route").setAttribute("aria-selected", String(isRoute));
     $("#tab-btn-schedule").setAttribute("aria-selected", String(!isRoute));
     document.body.dataset.tab = name;
-    rerender();
+    if (redraw) rerender();
   }
+  function openPanel(tab, redraw = true) {
+    if (tab && tab !== panelTab()) showTab(tab, false);
+    panel.dataset.open = "true";
+    appEl.dataset.panel = "open";
+    if (phone.matches && !panel.dataset.sheet) panel.dataset.sheet = "half";
+    layoutInsets();
+    if (redraw) rerender();
+  }
+  function closePanel() {
+    if (!panelOpen()) return;
+    panel.dataset.open = "false";
+    appEl.dataset.panel = "closed";
+    delete panel.dataset.sheet;
+    const showing = panelTab() === "schedule";
+    showTab("route", false);                               // the map goes back to the current route, if any
+    layoutInsets();
+    if (showing) { if (state.lastResult) map.showRoutes([state.lastResult]); else map.clearRoute(); }
+    else map.refit();
+  }
+  $("#panel-close").onclick = closePanel;
   $("#tab-btn-route").onclick = () => showTab("route");
   $("#tab-btn-schedule").onclick = () => showTab("schedule");
+  $("#classes-btn").onclick = () => panelOpen() && panelTab() === "schedule" ? closePanel() : openPanel("schedule");
+  grab.onclick = () => { panel.dataset.sheet = panel.dataset.sheet === "full" ? "half" : "full"; layoutInsets(); };
+  // drag the handle down to close the sheet, up to make it full height
+  {
+    let drag = null;
+    grab.addEventListener("pointerdown", e => { drag = { y: e.clientY, moved: false }; });
+    addEventListener("pointermove", e => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y;
+      if (Math.abs(dy) > 12) drag.moved = true;
+      if (drag.moved) panel.style.transform = `translateY(${Math.max(-40, dy)}px)`;
+    });
+    addEventListener("pointerup", e => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y, moved = drag.moved;
+      drag = null;
+      panel.style.transform = "";
+      if (!moved) return;
+      const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      grab.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => grab.removeEventListener("click", swallow, { capture: true }), 50);
+      if (dy > 80) { if (panel.dataset.sheet === "full") panel.dataset.sheet = "half"; else closePanel(); }
+      else if (dy < -40) panel.dataset.sheet = "full";
+      layoutInsets();
+    });
+  }
+
+  // tell the map which parts of it are covered, so routes are fitted into what you can see
+  function layoutInsets() {
+    const mapBox = $(".map-wrap").getBoundingClientRect();
+    if (!mapBox.height) return;
+    const card = $("#route-form").getBoundingClientRect(), bar = $("#statusbar").getBoundingClientRect();
+    appEl.style.setProperty("--sb-h", Math.round(mapBox.bottom - bar.top) + "px");   // the phone sheet sits on top of the status bar
+    const insets = { top: Math.max(0, card.bottom - mapBox.top) + 8, bottom: Math.max(0, mapBox.bottom - bar.top) + 8, left: 0, right: 0 };
+    if (panelOpen()) {
+      if (phone.matches) insets.bottom = Math.max(insets.bottom, mapBox.bottom - panelTopIfOpen() + 8);
+      else insets.right = panel.getBoundingClientRect().width;
+    }
+    map.setInsets(insets);
+  }
+  // the sheet animates in, so work out where its top will settle rather than where it is mid-slide
+  function panelTopIfOpen() {
+    const app = appEl.getBoundingClientRect(), bar = $("#statusbar").getBoundingClientRect();
+    const h = panel.dataset.sheet === "full" ? app.height - 8 - (app.bottom - bar.top) : app.height * 0.5;
+    return bar.top - h;
+  }
+  addEventListener("resize", () => { layoutInsets(); map.refit(); });
+  new ResizeObserver(() => layoutInsets()).observe($("#statusbar"));
+  phone.addEventListener("change", () => { layoutInsets(); map.refit(); });
 
   function rerender() {
-    if (document.body.dataset.tab === "schedule") { if (state.schedule) renderSchedule(); else map.clearRoute(); }
+    if (onScheduleTab()) { if (state.schedule) renderSchedule(); else map.clearRoute(); }
     else if (state.lastRoute) findRoute(state.lastRoute.start, state.lastRoute.end, true);
     else map.clearRoute();
-    updateIsland();
+    updateStatus();
   }
+
+  // ------------------------------------------------------------------ status bar (always on screen)
+  const sb = { el: $("#statusbar"), icon: $("#sb-icon"), title: $("#sb-title"), sub: $("#sb-sub"), action: $("#sb-action") };
+  let sbAction = null, sbMain = null;
+  function setStatus({ kind, icon, title, sub, action, main }) {
+    sb.el.dataset.kind = kind;
+    sb.icon.textContent = icon;
+    sb.title.textContent = title;
+    sb.sub.textContent = sub || "";
+    sbAction = action || null;
+    sb.action.hidden = !action;
+    if (action) sb.action.textContent = action.label;
+    sbMain = main || null;
+  }
+  sb.action.onclick = () => sbAction && sbAction.run();
+  $("#sb-main").onclick = () => sbMain ? sbMain() : (panelOpen() ? closePanel() : startIn.focus());
+
+  const todayCode = d => ["Su", "M", "T", "W", "Th", "F", "Sa"][d.getDay()];
+  const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+  const countdown = mins => mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`;
+  function nextClass() {
+    if (!state.schedule) return null;
+    const list = S.meetingsOn(state.schedule, todayCode(new Date())), now = nowMinutes();
+    const i = list.findIndex(m => m.end > now);
+    if (i < 0) return null;
+    return { m: list[i], prev: list[i - 1] || null, now, inClass: list[i].start <= now };
+  }
+  const openSteps = () => openPanel("route");
+  function routeHere(from, to) { startIn.value = from; endIn.value = to; validate(); findRoute(from, to); }
+
+  function updateStatus() {
+    const r = state.lastResult, loc = state.loc;
+    const acc = loc ? ` · GPS ±${Math.round(loc.acc)} m` : "";
+    const where = loc ? L.whereAmI(data, graph, loc.xy) : null;
+    const offCampus = loc && Math.hypot(loc.xy[0] - campusCentre[0], loc.xy[1] - campusCentre[1]) > L.ON_CAMPUS_M;
+    if (r && loc && !offCampus) {
+      const g = L.guidance(r, L.progress(r, loc.xy, loc.acc), nameOf, floorName);
+      return setStatus({ kind: g.kind, icon: g.kind === "arrived" ? "✅" : g.kind === "off" ? "⚠️" : "🧭", title: g.title, sub: g.sub + acc, main: openSteps,
+        action: g.kind === "off" && where ? { label: `Reroute from ${where.code}`, run: () => routeHere(where.code, r.end) }
+          : g.kind === "arrived" ? { label: "Done", run: () => clearRoute() } : { label: "Steps", run: openSteps } });
+    }
+    if (r) {
+      const first = r.legs[0];
+      const firstStep = !first ? "" : first.kind === "outdoor" ? `Start: walk outside to ${first.to}` : `Start: tunnel to ${first.to}`;
+      return setStatus({ kind: "route", icon: "🚶", title: `${r.minutes} min to ${r.end}`,
+        sub: [r.outdoorDistance ? fmtM(r.outdoorDistance) + " outside" : "All indoors", firstStep,
+          r.floorsClimbed ? `${r.floorsClimbed} floor${r.floorsClimbed === 1 ? "" : "s"} of stairs` : ""].filter(Boolean).join(" · "),
+        main: openSteps, action: { label: "Steps", run: openSteps } });
+    }
+    if (state.locError && !loc) return setStatus({ kind: "error", icon: "📍", title: watchId != null ? "Finding you…" : "Couldn't get your location", sub: state.locError });
+    const nc = nextClass();
+    if (nc) {
+      const { m, prev, now, inClass } = nc;
+      let sub = `${S.formatTime(m.start)}, ${m.room}`, action = null;
+      const from = where && where.code && !graph.isPlace(where.code) ? where.code : prev && prev.building;
+      if (!inClass && from && m.building && from !== m.building && graph.adj[from] && graph.adj[m.building]) {
+        const w = R.route(graph, from, m.building, currentModel());
+        if (w) { sub = `${w.minutes} min walk from ${from} · leave by ${S.formatTime(Math.max(prev ? prev.end : 0, m.start - w.minutes - 1))}`; action = { label: "Route there", run: () => routeHere(from, m.building) }; }
+      }
+      return setStatus({ kind: "class", icon: "📚", title: inClass ? `${m.course} now, until ${S.formatTime(m.end)}` : `${m.course} in ${countdown(m.start - now)} · ${m.building || "room TBA"}`,
+        sub, action, main: () => openPanel("schedule") });
+    }
+    if (loc) {
+      if (offCampus) return setStatus({ kind: "here", icon: "📍", title: "You're off campus", sub: "Your location shows on the map near UW" + acc });
+      const inOrNear = where.inside ? `You're in ${where.code}` : where.distance < L.NEAR_BUILDING_M ? `You're near ${where.code}` : `Closest: ${where.code}`;
+      return setStatus({ kind: "here", icon: "📍", title: inOrNear, sub: nameOf(where.code) + acc,
+        action: { label: "Start here", run: () => { startIn.value = where.code; validate(); endIn.focus(); autoRoute(); } } });
+    }
+    const wx = W.icon(state.conditions);
+    setStatus({ kind: "idle", icon: wx, title: "Pick two buildings or stops", sub: `${W.describe(state.conditions)} · tap the map or type a code above` });
+  }
+  setInterval(updateStatus, 30000);
+
+  // ------------------------------------------------------------------ your location
+  // Only when you ask (the button), only in this browser: positions are not stored or sent anywhere.
+  const campusCentre = L.campusCentre(graph);
+  const locBtn = $("#locate-btn");
+  let watchId = null, firstFix = true;
+  function startLocating() {
+    if (!navigator.geolocation) { state.locError = "This browser can't share its location"; updateStatus(); return; }
+    state.locError = null;
+    locBtn.setAttribute("aria-pressed", "true");
+    locBtn.classList.add("searching");
+    firstFix = true;
+    watchId = navigator.geolocation.watchPosition(pos => {
+      const xy = L.toMap(pos.coords.latitude, pos.coords.longitude, data.projection);
+      state.loc = { xy, acc: pos.coords.accuracy || 0 };
+      state.locError = null;
+      locBtn.classList.remove("searching");
+      map.showMe(xy, state.loc.acc);
+      if (firstFix && !state.lastResult && Math.hypot(xy[0] - campusCentre[0], xy[1] - campusCentre[1]) < L.ON_CAMPUS_M) map.focus(xy);
+      firstFix = false;
+      updateStatus();
+    }, err => {
+      // a refused permission ends it; a timeout or lost signal is normal on the move, so keep listening
+      if (err.code === 1) { stopLocating(false); state.locError = "Location permission was turned off"; }
+      else if (!state.loc) state.locError = "Waiting for a GPS signal…";
+      updateStatus();
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
+  function stopLocating(refresh = true) {
+    if (watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    state.loc = null;
+    locBtn.setAttribute("aria-pressed", "false");
+    locBtn.classList.remove("searching");
+    map.showMe(null);
+    if (refresh) updateStatus();
+  }
+  locBtn.onclick = () => watchId == null ? startLocating() : stopLocating();
 
   // ------------------------------------------------------------------ legacy mode
   const legacyToggle = $("#legacy-toggle"), frame = $("#legacy-frame");
@@ -331,7 +557,6 @@
     frame.hidden = !on;
     if (on && !frame.src) frame.src = "legacy/index.html";
     store.set("uwtm-legacy", on ? "1" : null);
-    island.applyMode();
   }
   legacyToggle.onchange = () => setLegacy(legacyToggle.checked);
 
@@ -340,165 +565,12 @@
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (e.key === "Escape") {
       if (!pop.hidden) { pop.hidden = true; chip.setAttribute("aria-expanded", "false"); chip.focus(); return; }
-      if (document.body.dataset.tab === "route") clearRoute();
-      if (typing) document.activeElement.blur();
+      if (typing) { document.activeElement.blur(); return; }
+      if (panelOpen()) closePanel(); else if (state.lastRoute) clearRoute();
     } else if (e.key === "/" && !typing && !document.body.classList.contains("legacy")) {
-      e.preventDefault(); showTab("route"); startIn.focus();
+      e.preventDefault(); startIn.focus();
     }
   });
-
-  // ------------------------------------------------------------------ phone bottom sheet
-  // On narrow screens the panel is a sheet over the map with three heights: peek, half and full.
-  const panel = $("#panel"), grab = $("#sheet-grab"), appEl = $("#app"), phone = matchMedia("(max-width: 820px)");
-  const SHEET_ORDER = ["peek", "half", "full"];
-  function sheetHeight(name) {
-    const h = appEl.clientHeight || innerHeight;
-    if (name === "full") return Math.max(240, h - (document.documentElement.dataset.island === "float" ? 60 : 12));   // keep the floating pill clear
-    if (name === "half") return Math.round(h * 0.52);
-    return Math.min(210, Math.round(h * 0.4));
-  }
-  function applySheetHeight(px) {
-    appEl.style.setProperty("--sheet-h", px + "px");
-    map.setInsets({ bottom: phone.matches ? px : 0 });
-  }
-  function sheetTo(name) {
-    if (!phone.matches) { appEl.style.removeProperty("--sheet-h"); map.setInsets({ bottom: 0 }); return; }
-    panel.dataset.sheet = name;
-    applySheetHeight(sheetHeight(name));
-    grab.setAttribute("aria-label", name === "full" ? "Shrink panel" : "Expand panel");
-    const active = document.activeElement;                 // shrinking the sheet closes the keyboard
-    if (name !== "full" && active && panel.contains(active) && /INPUT|TEXTAREA/.test(active.tagName)) active.blur();
-  }
-  // drag the grab handle or the tab bar; a tap on the handle steps through the heights
-  {
-    let drag = null;
-    const startDrag = e => {
-      if (!phone.matches) return;
-      drag = { y: e.clientY, h: panel.getBoundingClientRect().height, moved: false, t: performance.now(), id: e.pointerId, from: e.currentTarget };
-      // follow the pointer anywhere on screen: a fast drag leaves the handle before the first move event
-      addEventListener("pointermove", moveDrag);
-      addEventListener("pointerup", endDrag);
-      addEventListener("pointercancel", endDrag);
-    };
-    const moveDrag = e => {
-      if (!drag || e.pointerId !== drag.id) return;
-      const dy = e.clientY - drag.y;
-      if (!drag.moved && Math.abs(dy) < 6) return;
-      if (!drag.moved) { drag.moved = true; panel.classList.add("dragging"); }
-      applySheetHeight(Math.max(120, Math.min(sheetHeight("full"), drag.h - dy)));
-    };
-    const endDrag = e => {
-      if (!drag || e.pointerId !== drag.id) return;
-      const d = drag; drag = null;
-      removeEventListener("pointermove", moveDrag);
-      removeEventListener("pointerup", endDrag);
-      removeEventListener("pointercancel", endDrag);
-      panel.classList.remove("dragging");
-      if (!d.moved) return;
-      // snap to the height nearest where the sheet would coast to (a flick carries it further)
-      const h = panel.getBoundingClientRect().height, v = (h - d.h) / Math.max(1, performance.now() - d.t);   // px per ms, + = taller
-      const coast = h + Math.max(-3, Math.min(3, v)) * 150;
-      sheetTo(SHEET_ORDER.reduce((a, n) => Math.abs(sheetHeight(n) - coast) < Math.abs(sheetHeight(a) - coast) ? n : a, "peek"));
-      const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
-      d.from.addEventListener("click", swallow, { capture: true, once: true });          // a drag is not a tap
-      setTimeout(() => d.from.removeEventListener("click", swallow, { capture: true }), 50);
-    };
-    for (const h of [grab, $(".tabs")]) h.addEventListener("pointerdown", startDrag);
-    grab.addEventListener("click", () => {
-      const i = SHEET_ORDER.indexOf(panel.dataset.sheet);
-      sheetTo(SHEET_ORDER[i === 2 ? 0 : i + 1]);
-    });
-  }
-  // typing needs room above the keyboard; picking a tab should show its content
-  for (const el of [startIn, endIn, $("#schedule-text")]) el.addEventListener("focus", () => sheetTo("full"));
-  for (const id of ["#tab-btn-route", "#tab-btn-schedule"]) $(id).addEventListener("click", () => { if (panel.dataset.sheet === "peek") sheetTo("half"); });
-  function layoutForScreen() {
-    const mode = island.applyMode();                       // first: it can change the top safe area
-    document.documentElement.style.setProperty("--topbar-h", $(".topbar").offsetHeight + "px");
-    map.setInsets({ top: mode === "float" ? 52 : 0 });
-    sheetTo(panel.dataset.sheet || "peek");
-  }
-  addEventListener("resize", layoutForScreen);
-  // the top bar's height depends on the status bar and fonts; keep the floating pill just below it
-  new ResizeObserver(() => document.documentElement.style.setProperty("--topbar-h", $(".topbar").offsetHeight + "px")).observe($(".topbar"));
-  phone.addEventListener("change", layoutForScreen);
-
-  // ------------------------------------------------------------------ status pill (Dynamic Island style)
-  const island = UWIsland.create($("#island"));
-  const todayCode = d => ["Su", "M", "T", "W", "Th", "F", "Sa"][d.getDay()];
-  const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
-
-  // the class happening now, or the next one today
-  function nextClass() {
-    if (!state.schedule) return null;
-    const list = S.meetingsOn(state.schedule, todayCode(new Date())), now = nowMinutes();
-    const i = list.findIndex(m => m.end > now);
-    if (i < 0) return null;
-    return { m: list[i], prev: list[i - 1] || null, now, inClass: list[i].start <= now };
-  }
-  // small line icons in the style of iOS Live Activities
-  const ICON = {
-    walk: '<svg class="isl-ico isl-accent" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="13" cy="4" r="2.2"/><path d="M10.6 7.3 7.5 9.2 6.6 13h2l.6-2.6 1.2-.6-1.5 7.4L5.8 21h2.4l2.3-3.1 1.6 1.7V23h2v-4.3l-2.1-2.4.6-3 1.3 1.6H17v-2h-2.5l-2-2.5-.6-2.4a1.8 1.8 0 0 0-1.3-.7Z"/></svg>',
-    book: '<svg class="isl-ico isl-accent" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3h11a3 3 0 0 1 3 3v15H7a2 2 0 0 1-2-2V3Zm2 14v2h10v-2H7Zm2-11v2h6V6H9Z"/></svg>'
-  };
-  const countdown = mins => mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h`;
-
-  function updateIsland() {
-    const r = document.body.dataset.tab === "route" && state.lastRoute && state.lastResult;
-    const nc = !r && nextClass();
-    const wxIcon = W.icon(state.conditions);
-    if (r) {
-      const out = r.outdoorDistance, inside = Math.max(0, r.distance - out);
-      island.set({
-        kind: "route", label: `Route ${r.start} to ${r.end}, ${r.minutes} minutes`,
-        lead: ICON.walk,
-        trail: `<span class="${out ? "isl-warn" : "isl-ok"}">${r.minutes}m</span>`,
-        body: `
-          <div class="isl-title">${esc(r.start)} → ${esc(r.end)}</div>
-          <div class="isl-sub">${esc(nameOf(r.end))}</div>
-          <div class="isl-row">
-            <div class="isl-stat"><b>${r.minutes} min</b><span>Walk</span></div>
-            <div class="isl-stat"><b>${fmtM(r.distance)}</b><span>Distance</span></div>
-            <div class="isl-stat"><b>${out ? fmtM(out) : "0 m"}</b><span>${out ? (r.timesOutside === 1 ? "Outside · once" : `Outside · ${r.timesOutside}×`) : "Outside"}</span></div>
-          </div>
-          <div class="isl-bar" aria-hidden="true"><i style="width:${(inside / r.distance * 100).toFixed(1)}%;background:#f5c542"></i><i style="width:${(out / r.distance * 100).toFixed(1)}%;background:#6db3ff"></i></div>
-          <div class="isl-sub" style="margin-top:8px">${wxIcon} ${esc(W.describe(state.conditions))}${out ? "" : " · all indoors"}</div>`,
-        actions: [{ label: "Steps", primary: true, run: () => sheetTo("full") }, { label: "End", run: clearRoute }]
-      });
-    } else if (nc) {
-      const { m, prev, now, inClass } = nc;
-      let walk = "";
-      if (!inClass && prev && prev.building && m.building && prev.building !== m.building && graph.adj[prev.building] && graph.adj[m.building]) {
-        const w = R.route(graph, prev.building, m.building, currentModel());
-        if (w) walk = `Walk from ${esc(prev.building)}: ${w.minutes} min · leave by ${S.formatTime(Math.max(prev.end, m.start - w.minutes - 1))}`;
-      }
-      island.set({
-        kind: "class", label: `${m.course} ${inClass ? "now" : "next"}`,
-        lead: ICON.book,
-        trail: inClass ? `<span class="isl-dot" title="now"></span>` : countdown(m.start - now),
-        body: `
-          <div class="isl-title">${esc(m.course)} ${m.component ? `<span class="isl-sub">${esc(m.component)}</span>` : ""}</div>
-          <div class="isl-sub">${inClass ? "Now" : `In ${countdown(m.start - now)}`} · ${esc(m.building || "room TBA")}</div>
-          <div class="isl-sub">${S.formatTime(m.start)} – ${S.formatTime(m.end)} · ${esc(m.room)}</div>
-          <div class="isl-sub" style="margin-top:8px">${inClass ? `In class until ${S.formatTime(m.end)}` : walk || `Starts in ${countdown(m.start - now)}`}</div>`,
-        actions: m.building && graph.adj[m.building] && prev && prev.building && graph.adj[prev.building] && prev.building !== m.building
-          ? [{ label: "Route there", primary: true, run: () => { showTab("route"); startIn.value = prev.building; endIn.value = m.building; validate(); findRoute(prev.building, m.building); } }]
-          : [{ label: "My classes", primary: true, run: () => { showTab("schedule"); sheetTo("half"); } }]
-      });
-    } else {
-      const live = state.live && state.override.weather === "auto" && Number.isFinite(state.live.tempC);
-      island.set({
-        kind: "idle", label: W.describe(state.conditions),
-        lead: `<span>${wxIcon}</span>`,
-        trail: live ? `${Math.round(state.live.tempC)}°` : `<span class="isl-accent">UW</span>`,
-        body: `
-          <div class="isl-title">${wxIcon} ${esc(W.describe(state.conditions))}</div>
-          <div class="isl-sub">${esc($("#wx-explain").textContent)}</div>`,
-        actions: [{ label: "Plan a route", primary: true, run: () => { showTab("route"); sheetTo("full"); startIn.focus(); } }]
-      });
-    }
-  }
-  setInterval(updateIsland, 30000);
 
   // ------------------------------------------------------------------ offline support
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
@@ -507,13 +579,14 @@
 
   // ------------------------------------------------------------------ start
   document.body.dataset.tab = "route";
-  layoutForScreen();
+  appEl.dataset.panel = "closed";
   const qMode = query.get("mode");
   if (R.MODES[qMode]) { state.mode = qMode; document.querySelector(`input[name="mode"][value="${qMode}"]`).checked = true; }
   const qc = W.fromQuery(location.search);
   if (qc.weather) { state.override.weather = qc.weather; $("#wx-weather").value = qc.weather; }
   if (qc.time) { state.override.time = qc.time; $("#wx-time").value = qc.time; }
   setLegacy(query.has("legacy") ? query.get("legacy") !== "0" : store.get("uwtm-legacy") === "1");
+  layoutInsets();
   applyOverride();
   if (state.override.weather === "auto" || state.override.time === "auto") loadLiveWeather();
 
@@ -522,8 +595,9 @@
   if (query.get("from")) startIn.value = query.get("from").toUpperCase();
   if (query.get("to")) endIn.value = query.get("to").toUpperCase();
   const { a, b } = validate();
-  if (query.get("tab") === "schedule") showTab("schedule");
+  if (query.get("tab") === "schedule") openPanel("schedule");
   else if (a && b && a !== b) findRoute(a, b);
+  updateStatus();
 
   // hooks for tests and the console
   window.UWApp = {
@@ -531,6 +605,6 @@
     setConditions: c => { if (c.weather) state.override.weather = c.weather; if (c.time) state.override.time = c.time; $("#wx-weather").value = state.override.weather; $("#wx-time").value = state.override.time; applyOverride(); },
     getConditions: () => ({ ...state.conditions }),
     route: (x, y) => R.route(graph, x, y, currentModel()),
-    loadSchedule, showTab, setLegacy, island, sheetTo, updateIsland
+    loadSchedule, showTab, openPanel, closePanel, setLegacy, updateStatus, startLocating, stopLocating
   };
 })();

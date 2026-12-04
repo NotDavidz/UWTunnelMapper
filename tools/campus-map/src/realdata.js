@@ -7,18 +7,9 @@ const geo = JSON.parse(fs.readFileSync(geoPath, 'utf8'));
 const LAT0 = 43.4715, LON0 = -80.5460, KX = Math.cos(LAT0 * Math.PI / 180) * 111320, KY = 110540;
 const proj = (lat, lon) => [+((lon - LON0) * KX).toFixed(1), +(-(lat - LAT0) * KY).toFixed(1)];
 
-const adj = {
- EXP:["LHI","BMH"], BMH:["LHI","EXP"], LHI:["EXP","BMH"], PAC:["SLC"], SLC:["PAC","MC"],
- MC:["C2","QNC","SLC","M4"], M4:["MC","DC","M3"], M3:["DC","M4"], DC:["C2","CIM","M3","M4"],
- QNC:["MC","B2"], C2:["MC","DC","ESC"], CIM:["DC","EIT","E3"], ESC:["C2","B1","EIT"],
- B2:["B1","QNC","STC"], B1:["B2","ESC"], STC:["NH","B2"], NH:["STC"], E3:["CIM","E2","E5"],
- E5:["E3","E7"], E7:["E6","E5"], E6:["E7"], EIT:["CIM","PHY","ESC"], PHY:["EIT","E2"],
- E2:["PHY","E3","CPH","DWE","RCH"], DWE:["RCH","E2","CPH","RES"], RCH:["E2","DWE"],
- CPH:["E2","DWE"], RES:["DWE"], DP:[], EV3:["EV2"], EV2:["EV3","EV1","PAS"],
- EV1:["EV2","AL","HH","ML"], HH:["EV1"], PAS:["EV2"], ML:["AL","EV1"], TC:["AL","SCH"],
- AL:["ML","TC","EV1"], SCH:["TC"]
-};
-const CLOSED_B = ["M4", "RES"], CLOSED_T = [["TC", "SCH"]];
+// tunnels and closures: single source app/network.js
+const net = require(require('path').join(__dirname, '..', '..', '..', 'app', 'network.js'));
+const adj = net.TUNNELS, CLOSED_B = net.CLOSED_BUILDINGS, CLOSED_T = net.CLOSED_TUNNELS;
 
 // region: the tunnel buildings plus a margin wide enough for the stops around them
 const B = geo.buildings, codes = Object.keys(B);

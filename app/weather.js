@@ -1,9 +1,9 @@
 // Weather and time of day: what it is like outside, and how much worse that makes an outdoor walk.
 // Browser global `UWWeather`; Node `require`.
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.UWWeather = factory();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./weights.js"));
+  else root.UWWeather = factory(root.UWWeights);
+})(typeof self !== "undefined" ? self : this, function (WEIGHTS) {
   const CONDITIONS = ["clear", "cloudy", "rain", "snow", "thunderstorm", "heat", "cold"];
   const TIMES = ["day", "night"];
   const LABEL = {
@@ -13,10 +13,8 @@
   const ICON = { clear: "☀️", cloudy: "☁️", rain: "🌧️", snow: "🌨️", thunderstorm: "⛈️", heat: "🔥", cold: "🥶" };
   const NIGHT_ICON = { clear: "🌙", cloudy: "☁️" };
 
-  // How many metres of indoor walking one metre outdoors is worth.
-  const OUTDOOR_FACTOR = { clear: 1.05, cloudy: 1.05, rain: 1.8, snow: 2.2, thunderstorm: 3.5, heat: 1.6, cold: 2.0 };
-  const NIGHT_FACTOR = 1.2;          // dark paths are slower and less pleasant
-  const HEAT_C = 30, COLD_C = -20;  // "feels like" thresholds for extreme heat / cold
+  // the numbers live in app/weights.js
+  const { OUTDOOR_FACTOR, NIGHT_FACTOR, HEAT_C, COLD_C } = WEIGHTS;
 
   // WMO weather codes, as used by Open-Meteo
   function fromWmoCode(code) {
