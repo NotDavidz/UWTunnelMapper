@@ -62,10 +62,10 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
     check(tag + "no sideways scrolling", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     const bar = await box(page, "#statusbar");
     check(tag + "status bar sits at the bottom of the screen", Math.abs(bar.b - vh) < 2 && bar.w >= vw - 1, JSON.stringify(bar));
-    check(tag + "no details sheet until asked for", (await sheet(page)) === "closed" && !(await page.isVisible("#tab-route .segmented")));
+    check(tag + "no sheet or path until asked for", (await sheet(page)) === "closed" && !(await page.isVisible(".route-card")));
     const small = await page.$$eval("button, .chip, .map-controls button", els => els.filter(e => e.offsetParent && getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 32).map(e => e.id || e.className));
     check(tag + "buttons are big enough to tap", small.length === 0, small.join(", "));
-    const fonts = await page.$$eval('input:not([type="radio"]):not([type="file"]):not([type="checkbox"]), textarea, select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
+    const fonts = await page.$$eval('input:not([type="radio"]):not([type="file"]):not([type="checkbox"]):not([type="range"]), textarea, select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
     check(tag + "inputs are 16px or more, so the phone does not zoom in", fonts.every(s => s >= 16), fonts.join(","));
     if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-1-idle.png`) });
 
@@ -77,7 +77,7 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
       `${await page.inputValue("#start")} / ${await page.inputValue("#end")}`);
     await page.waitForTimeout(400);
     check(tag + "the route appears without anything popping up", (await page.$$(".route-leg")).length > 0 && (await sheet(page)) === "closed");
-    check(tag + "the status bar carries the route", /min to MC/.test(await page.textContent("#sb-title")) && /Steps/.test(await page.textContent("#sb-action")));
+    check(tag + "the status bar shows the next step", /RCH → MC/.test(await page.textContent("#sb-title")) && await page.isVisible("#sb-expand"), await page.textContent("#sb-title"));
     const legs = await page.$$eval(".route-leg", ps => ps.map(p => p.getBoundingClientRect()));
     const barTop = (await box(page, "#statusbar")).y, cardBottom = (await box(page, "#route-form")).b;
     check(tag + "route is drawn between the search card and the status bar",
@@ -89,13 +89,20 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
     await page.mouse.move(vw / 2, vh / 2); await page.mouse.down(); await page.mouse.move(vw / 2 + 80, vh / 2 + 40, { steps: 6 }); await page.mouse.up();
     check(tag + "dragging pans the map", (await page.$eval("#map", e => e.getAttribute("viewBox"))) !== before);
 
-    // the sheet opens on request and can grow, shrink and close
-    await page.tap("#sb-action");
+    // the full path opens out of the status bar itself
+    const expanded = () => page.$eval("#statusbar", e => e.dataset.expanded === "true");
+    await page.tap("#sb-main");
     await page.waitForTimeout(450);
-    check(tag + "Steps opens the details sheet above the status bar", (await sheet(page)) === "half" && (await box(page, "#panel")).b <= (await box(page, "#statusbar")).y + 2);
-    check(tag + "the steps are in the sheet", await page.isVisible(".route-card .steps"));
-    check(tag + "the search card steps aside while the sheet is open", !(await page.isVisible("#route-form")));
-    if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-3-sheet.png`) });
+    check(tag + "tapping the status bar extends it with the full path", (await expanded()) && await page.isVisible("#statusbar .route-card .steps"));
+    check(tag + "the extended bar stays at the bottom and on screen", Math.abs((await box(page, "#statusbar")).b - vh) < 2 && (await box(page, "#statusbar")).y > vh * 0.3);
+    check(tag + "the search card steps aside while the path is open", !(await page.isVisible("#route-form")));
+    if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `phone-${label.split(" ")[0]}-3-path.png`) });
+    await page.tap("#sb-expand"); await page.waitForTimeout(450);
+    check(tag + "the chevron folds it back, keeping the route", !(await expanded()) && (await page.$$(".route-leg")).length > 0 && await page.isVisible("#route-form"));
+
+    // My classes is a sheet you can grow, shrink and close
+    await page.tap("#classes-btn"); await page.waitForTimeout(450);
+    check(tag + "My classes opens a sheet above the status bar", (await sheet(page)) === "half" && (await box(page, "#panel")).b <= (await box(page, "#statusbar")).y + 2);
     await page.tap("#sheet-grab"); await page.waitForTimeout(450);
     check(tag + "tapping the handle makes it full height", (await sheet(page)) === "full");
     const g = await box(page, "#sheet-grab");
@@ -103,7 +110,7 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
     await page.mouse.move(g.x + g.w / 2, g.y + 160, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(450);
     check(tag + "dragging the handle down shrinks it", (await sheet(page)) === "half");
     await page.tap("#panel-close"); await page.waitForTimeout(450);
-    check(tag + "close hides the sheet and keeps the route", (await sheet(page)) === "closed" && (await page.$$(".route-leg")).length > 0 && await page.isVisible("#route-form"));
+    check(tag + "close hides the sheet and brings the route back", (await sheet(page)) === "closed" && (await page.$$(".route-leg")).length > 0);
     await ctx.close();
   }
 

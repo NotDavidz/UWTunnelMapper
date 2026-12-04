@@ -5,14 +5,14 @@ UWTunnelMapper - A Pathfinder For the Uwaterloo Tunnel-Bridge System
 
 ## What it does
 
-- **Real campus map.** Buildings, roads, footpaths, the ION line and the bus stops, from OpenStreetMap. Drag to pan, scroll or pinch to zoom. When the map first loads, the network grows outward from the middle of campus.
-- **Simple to start.** Only the *From* and *To* fields sit on the map. Type a building or stop code, or tap two on the map, and the route appears. On a computer, a panel with the step-by-step directions pops up; close it and the route stays on the map.
+- **Real campus map.** Buildings, roads, footpaths, the ION line and the bus stops, from OpenStreetMap. Drag to pan, scroll or pinch to zoom. When the map first loads, the network grows outward from the middle of campus, and the map underneath fades in as it finishes.
+- **Simple to start.** Only the *From* and *To* fields sit on the map, with *Swap*, *Clear*, and a slider you drag (or tap) between three route preferences: *Stay inside*, *Weather-aware* and *Shortest*. Type a building or stop code, or tap two on the map, and the route appears.
 - **Status bar at the bottom.** It's always on screen and says what to do next:
-  - with a route, how long it takes and the first step;
+  - with a route, just the next thing to do, for example "MC → QNC bridge" with "3rd floor → 2nd floor" underneath, or "Walk outside: RCH → MC" with "305 m";
   - with a saved class schedule, how long until your next class and when to leave;
   - otherwise, how to get started.
 
-  Tap it for the details.
+  Tap it, or its chevron, and it extends upward to show the full path. On a computer it opens by itself when a route is found.
 - **Where am I.** The location button shows your position on the map, using the phone's GPS. With a route, the status bar then tells you the next step as you walk, for example "Tunnel to B2, 40 m to B2, 3 min to B1". It tells you when you've arrived, and offers to reroute when you go off the route. Without a route, it says which building you're in or near and offers *Start here*. Your location stays in the browser: it's not stored or sent anywhere. GPS is only a rough guide indoors, so the bar shows its accuracy.
 - **Buildings and stops.** All the tunnel-system buildings, plus Village 1 (no tunnels) and Claudette Millar Hall (CMH), whose link to the new residence is not open yet. You can also route to and from transit stops:
 
@@ -24,7 +24,7 @@ UWTunnelMapper - A Pathfinder For the Uwaterloo Tunnel-Bridge System
   | `GRT-…` | The GRT stops around Ring Road, University Ave and Columbia |
 
 - **Routes that follow real paths.** Tunnels and bridges join buildings directly. Outdoor sections follow the actual footpaths between building entrances, not straight lines.
-- **Weather-aware routing.** Routes use Dijkstra's algorithm. Outdoor walking counts for more in bad weather, so routes move indoors when it's nasty out. Live weather comes from [Open-Meteo](https://open-meteo.com/). You can also pick a route preference: *Weather-aware*, *Stay inside* or *Shortest*. All the numbers live in [`app/weights.js`](app/weights.js), so they're easy to adjust:
+- **Weather-aware routing.** Routes use Dijkstra's algorithm. Outdoor walking counts for more in bad weather, so routes move indoors when it's nasty out. Live weather comes from [Open-Meteo](https://open-meteo.com/). Pick a route preference with the slider under the fields. All the numbers live in [`app/weights.js`](app/weights.js), so they're easy to adjust:
 
   | Setting | Value |
   |---|---|
@@ -44,7 +44,7 @@ UWTunnelMapper - A Pathfinder For the Uwaterloo Tunnel-Bridge System
   - MC's 3rd floor to QNC's 2nd floor (a level bridge);
   - TC's basement to SCH's basement.
 
-  A bridge between different floor numbers is still level. Stairs are only counted when a route arrives in a building on one floor and leaves it on another. Doors are on floor 1. Routes and the map show the floors, and the status bar names them.
+  A bridge between different floor numbers is still level. Stairs are only counted when a route arrives in a building on one floor and leaves it on another. Doors are on floor 1. The floors aren't drawn on the map: the path and the status bar name them when they matter.
 - **Class schedule planning.** Paste your Quest class schedule, or upload it as a `.txt` or `.ics` file. The app then shows:
   - **Class to class:** the walk between each pair of back-to-back classes, with a warning when the walk is longer than the break.
   - **Connect all buildings:** the minimum spanning tree of the day's buildings, which is the smallest set of walks that links them all.
@@ -52,7 +52,7 @@ UWTunnelMapper - A Pathfinder For the Uwaterloo Tunnel-Bridge System
   The parser follows the approach used by [UW Flow](https://github.com/UWFlow/uwflow) (MIT). Your schedule stays in your browser.
 - **Weather and time-of-day look.** The map shows subtle rain, snow, thunderstorm, extreme heat, extreme cold and cloudy effects, plus a night theme. These and the boot animation are turned off when the system asks for reduced motion.
 - **Phones.**
-  - The map fills the screen and the status bar sits along the bottom. Nothing pops up when you pick a route: tap the status bar or *Steps* for a sheet with the details. Tap or drag the sheet's handle to resize or close it.
+  - The map fills the screen and the status bar sits along the bottom. Nothing pops up when you pick a route: tap the status bar to extend it with the full path. *My classes* opens as a sheet; tap or drag its handle to resize or close it.
   - Taps with a slightly wobbling finger still count as taps on Android and iPhone.
   - Add it to your home screen to install it. It works offline after your first visit.
 - **Legacy mode.** The *Legacy* switch in the top bar brings back the original schematic map and search (`legacy/`).

@@ -81,7 +81,8 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
 
   // ---- a clean start: just the From / To fields over the map, and the status bar
   await page.goto(`${base}?weather=clear&time=day`);
-  check("no panel until there is something to show", (await page.$eval("#panel", e => e.dataset.open)) === "false" && !(await page.isVisible("#tab-route .segmented")));
+  check("no panel or path until there is something to show", (await page.$eval("#panel", e => e.dataset.open)) === "false" && (await page.$eval("#statusbar", e => e.dataset.expanded)) !== "true" && !(await page.isVisible(".route-card")), await page.evaluate(() => JSON.stringify({ panel: document.querySelector("#panel").dataset.open, exp: document.querySelector("#statusbar").dataset.expanded, card: !!document.querySelector(".route-card"), legs: document.querySelectorAll(".route-leg").length, start: document.querySelector("#start").value })));
+  check("Clear and the three-stop preference slider sit with the fields", await page.isVisible("#clear-both") && await page.isVisible(".mode-slider") && (await page.$eval("#mode-slider", e => e.value)) === "1");
   check("search fields are on the map", await page.isVisible("#start") && await page.isVisible("#end"));
   check("status bar is on screen and says what to do", await page.isVisible("#statusbar") && /Pick two buildings/.test(await page.textContent("#sb-title")));
 
@@ -98,29 +99,41 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("reduced motion skips the boot animation", !(await page.evaluate(() => document.querySelector("#map").classList.contains("booting"))));
   await page.emulateMedia({ reducedMotion: "no-preference" });
 
-  // ---- directions: the route appears as soon as both fields are filled, and the panel pops up
+  // ---- directions: the route appears as soon as both fields are filled, and the full path opens out of the status bar
   await page.goto(`${base}?weather=clear&time=day&noanim=1`);
   await page.fill("#start", "rch");
   await page.fill("#end", "mc");
   await page.waitForSelector(".route-card");
   check("route appears without pressing a button", true);
-  check("the panel pops up with the route", (await page.$eval("#panel", e => e.dataset.open)) === "true" && await page.isVisible(".route-card"));
+  check("the full path opens out of the status bar", (await page.$eval("#statusbar", e => e.dataset.expanded)) === "true" && await page.isVisible("#statusbar .route-card"));
   const clearPill = await page.textContent(".route-card .pill");
   check("clear weather RCH → MC goes outside once", /outdoors · out once/.test(clearPill), clearPill);
   check("outdoor leg is drawn along footpaths", await page.$$eval(".route-leg.route-outdoor", ps => ps.some(p => (p.getAttribute("d").match(/L/g) || []).length > 3)));
   check("walking inside to the door is drawn as indoors", (await page.$$(".route-leg.route-inside")).length === 2);
   check("steps say when to go out and back in", /Go outside, walk .* then back in/.test(await page.textContent(".route-card .steps")));
-  check("status bar shows the trip", /min to MC/.test(await page.textContent("#sb-title")));
+  check("status bar shows just the next step", /Walk outside: RCH → MC/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
   await page.evaluate(() => UWApp.setConditions({ weather: "snow" }));
   const snowPill = await page.textContent(".route-card .pill");
   const metres = t => /All indoors/.test(t) ? 0 : parseInt(t);
   check("snow keeps RCH → MC mostly indoors", metres(snowPill) < 60 && metres(snowPill) < metres(clearPill), snowPill);
   await page.evaluate(() => UWApp.setConditions({ weather: "thunderstorm" }));
   check("a thunderstorm keeps RCH → MC fully indoors", /All indoors/.test(await page.textContent(".route-card .pill")));
-  await page.click("#panel-close");
-  check("closing the panel keeps the route on the map", (await page.$eval("#panel", e => e.dataset.open)) === "false" && (await page.$$(".route-leg")).length > 0);
-  await page.click("#sb-action");
-  check("Steps in the status bar opens the panel again", (await page.$eval("#panel", e => e.dataset.open)) === "true");
+  await page.click("#sb-expand");
+  await page.waitForTimeout(400);
+  check("the chevron folds the path away and keeps the route on the map", (await page.$eval("#statusbar", e => e.dataset.expanded)) !== "true" && !(await page.isVisible(".route-card")) && (await page.$$(".route-leg")).length > 0, await page.evaluate(() => JSON.stringify({ panel: document.querySelector("#panel").dataset.open, exp: document.querySelector("#statusbar").dataset.expanded, card: !!document.querySelector(".route-card"), legs: document.querySelectorAll(".route-leg").length, start: document.querySelector("#start").value })));
+  await page.click("#sb-main");
+  check("tapping the status bar opens the path again", (await page.$eval("#statusbar", e => e.dataset.expanded)) === "true");
+
+  // route preference slider: three stops, by keyboard or by tapping along it
+  const pill = () => page.textContent(".route-card .pill");
+  await page.focus("#mode-slider"); await page.keyboard.press("ArrowLeft");
+  check("slider left is Stay inside", (await page.evaluate(() => UWApp.state.mode)) === "indoor" && /All indoors/.test(await pill()));
+  const sbox = await page.$eval(".mode-slider", e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  await page.mouse.click(sbox.x + sbox.w * 0.9, sbox.y + sbox.h / 2);
+  check("tapping the right end picks Shortest", (await page.evaluate(() => UWApp.state.mode)) === "shortest" && (await page.$eval("#mode-slider", e => e.getAttribute("aria-valuetext"))) === "Shortest walk");
+  await page.mouse.move(sbox.x + sbox.w * 0.9, sbox.y + sbox.h / 2); await page.mouse.down();
+  await page.mouse.move(sbox.x + sbox.w * 0.5, sbox.y + sbox.h / 2, { steps: 5 }); await page.mouse.up();
+  check("dragging back to the middle picks Weather-aware", (await page.evaluate(() => UWApp.state.mode)) === "weather");
   await page.goto(`${base}?weather=clear&time=day&from=CPH&to=PAC&noanim=1`);
   await page.waitForSelector(".route-card .note");
   check("note explains fewer trips outside, not \"keeps you inside\"", /goes outside twice.*goes outside once/.test(await page.textContent(".route-card .note")), await page.textContent(".route-card .note"));
@@ -128,20 +141,26 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("route is in the URL for sharing", /from=RCH&to=MC/.test(page.url()), page.url());
 
   // bridges with known floors
-  check("the MC-QNC bridge is tagged with its floors", (await page.$$eval(".floor-tag text", ts => ts.map(t => t.textContent))).includes("3·2"));
+  check("floors are not drawn on the map", (await page.$$(".floor-tag")).length === 0);
   await page.goto(`${base}?weather=snow&time=day&from=SLC&to=QNC&mode=indoor&noanim=1`);
   await page.waitForSelector(".route-card");
   const steps = await page.textContent(".route-card .steps");
-  check("route over the MC-QNC bridge names its floors", /3rd floor to 2nd floor/.test(steps), steps);
+  check("route over the MC-QNC bridge names its floors in the path", /3rd floor to 2nd floor/.test(steps), steps);
+  await page.goto(`${base}?weather=snow&time=day&from=MC&to=QNC&mode=indoor&noanim=1`);
+  await page.waitForSelector(".route-card");
+  check("status bar shows the bridge and its floors", /MC → QNC bridge/.test(await page.textContent("#sb-title")) && /3rd floor → 2nd floor/.test(await page.textContent("#sb-sub")),
+    (await page.textContent("#sb-title")) + " / " + (await page.textContent("#sb-sub")));
+  await page.click("#clear-both");
+  check("Clear empties both fields and the route", !(await page.inputValue("#start")) && !(await page.inputValue("#end")) && (await page.$$(".route-leg")).length === 0 && (await page.$eval("#statusbar", e => e.dataset.expanded)) !== "true", await page.evaluate(() => JSON.stringify({ panel: document.querySelector("#panel").dataset.open, exp: document.querySelector("#statusbar").dataset.expanded, card: !!document.querySelector(".route-card"), legs: document.querySelectorAll(".route-leg").length, start: document.querySelector("#start").value })));
 
   // stops are places too
   await page.goto(`${base}?weather=clear&time=day&noanim=1`);
   await page.fill("#start", "MC");
   await page.fill("#end", "ion");
   await page.waitForSelector(".route-card");
-  check("you can route to a transit stop", /ION/.test(await page.textContent(".route-card .steps")) && /min to ION/.test(await page.textContent("#sb-title")));
+  check("you can route to a transit stop", /ION/.test(await page.textContent(".route-card .steps")) && /min/.test(await page.textContent(".route-card .big")));
   check("the stop is marked as the destination", !!(await page.$('.stop.is-end[data-code="ION"]')));
-  await page.click("#panel-close");
+  await page.click("#sb-expand");
   await page.click(".field-clear[data-for='start']");
   await page.click("#zoom-fit"); await page.waitForTimeout(500);
   await page.click('.stop[data-code="UWS"]', { force: true });
@@ -163,7 +182,7 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   check("map clicks fill From and To", (await page.inputValue("#start")) === "MC" && (await page.inputValue("#end")) === "DC");
   check("map clicks find the route", !!(await page.$(".route-card")));
   await page.keyboard.press("Escape");
-  check("Escape closes the panel first", (await page.$eval("#panel", e => e.dataset.open)) === "false" && (await page.$$(".route-leg")).length > 0);
+  check("Escape folds the path away first", (await page.$eval("#statusbar", e => e.dataset.expanded)) !== "true" && (await page.$$(".route-leg")).length > 0, await page.evaluate(() => JSON.stringify({ panel: document.querySelector("#panel").dataset.open, exp: document.querySelector("#statusbar").dataset.expanded, card: !!document.querySelector(".route-card"), legs: document.querySelectorAll(".route-leg").length, start: document.querySelector("#start").value })));
   await page.keyboard.press("Escape");
   check("then Escape clears the route", (await page.$$(".route-leg")).length === 0 && !(await page.inputValue("#start")));
   check("no alert dialogs anywhere", dialogs.length === 0, dialogs.join(" | "));
@@ -182,10 +201,10 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
   await page.click("#locate-btn");
   await page.waitForFunction(() => document.querySelector("#statusbar").dataset.kind === "step", null, { timeout: 5000 }).catch(() => {});
   check("location dot appears on the map", !!(await page.$(".me-dot")));
-  check("status bar gives the next step", /Tunnel to B2/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
+  check("status bar gives the next step", /QNC → B2 tunnel/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
   const [qx, qy] = await pos("QNC"), [bx, by] = await pos("B2");
   await gps([qx + (bx - qx) * 0.5, qy + (by - qy) * 0.5]);
-  check("halfway, it counts down the metres", /m to B2/.test(await page.textContent("#sb-sub")), await page.textContent("#sb-sub"));
+  check("halfway, it counts down the metres", /[0-9]+ m left/.test(await page.textContent("#sb-sub")), await page.textContent("#sb-sub"));
   await gps(await pos("B1"));
   check("at the end it says you've arrived", /You're at B1/.test(await page.textContent("#sb-title")), await page.textContent("#sb-title"));
   await gps([qx - 400, qy - 300]);

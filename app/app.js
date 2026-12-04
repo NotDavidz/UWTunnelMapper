@@ -153,9 +153,10 @@
     $("#route-result").innerHTML = "";
     map.clearRoute();
     history.replaceState(null, "", location.pathname + queryString({ from: null, to: null }));
-    if (panelTab() === "route") closePanel();
+    expandStatus(false);
     updateStatus();
   }
+  $("#clear-both").onclick = () => { clearRoute(); startIn.focus(); };
 
   function queryString(changes) {
     const q = new URLSearchParams(location.search);
@@ -164,7 +165,19 @@
     return s ? "?" + s : "";
   }
 
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", e => { state.mode = e.target.value; rerender(); });
+  // route preference: a slider with three stops, from most indoor to most direct
+  const MODE_ORDER = ["indoor", "weather", "shortest"];
+  const slider = $("#mode-slider");
+  function setMode(mode, redraw = true) {
+    state.mode = MODE_ORDER.includes(mode) ? mode : "weather";
+    slider.value = String(MODE_ORDER.indexOf(state.mode));
+    slider.setAttribute("aria-valuetext", R.MODES[state.mode]);
+    slider.parentElement.style.setProperty("--pos", MODE_ORDER.indexOf(state.mode) / 2);
+    for (const b of document.querySelectorAll(".mode-labels button")) b.classList.toggle("on", b.dataset.mode === state.mode);
+    if (redraw) rerender();
+  }
+  slider.addEventListener("input", () => setMode(MODE_ORDER[+slider.value]));
+  for (const b of document.querySelectorAll(".mode-labels button")) b.onclick = () => setMode(b.dataset.mode);
 
   // ------------------------------------------------------------------ directions
   const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
@@ -184,9 +197,8 @@
       return;
     }
     state.lastResult = r;
-    // a route pops the details panel up on a computer; on a phone the status bar carries it (tap for steps)
-    if (!quiet && !phone.matches) openPanel("route", false);
-    else if (panelTab() !== "route" && panelOpen()) showTab("route", false);
+    // the full path opens out of the status bar on a computer; on a phone, tap the status bar for it
+    if (!quiet && panelOpen()) closePanel(false);
     layoutInsets();
     map.showRoutes([r]);
     const shortest = R.route(graph, a, b, R.costModel("shortest"));
@@ -221,6 +233,7 @@
       li.addEventListener("mouseleave", off); li.addEventListener("blur", off);
     }
     updateStatus();
+    if (!quiet && !phone.matches) expandStatus(true);         // on a computer the full path opens straight away
   }
 
   // step-by-step list: buildings, the walk or tunnel between them, and any stairs on the way
@@ -281,7 +294,7 @@
     e.target.value = "";
   };
 
-  const onScheduleTab = () => panelOpen() && panelTab() === "schedule";
+  const onScheduleTab = () => panelOpen();
   function renderSchedule() {
     const sc = state.schedule, out = $("#schedule-result");
     if (!sc) return;
@@ -344,44 +357,30 @@
     updateStatus();
   }
 
-  // ------------------------------------------------------------------ the pop-up panel
-  // Hidden until there is something to show. On a computer it slides in from the right; on a phone it is a
+  // ------------------------------------------------------------------ the classes panel
+  // Hidden until you open My classes. On a computer it slides in from the right; on a phone it is a
   // sheet that rises above the status bar (tap or drag the handle for half or full height).
   const panel = $("#panel"), appEl = $("#app"), grab = $("#sheet-grab");
   const panelOpen = () => panel.dataset.open === "true";
-  const panelTab = () => document.body.dataset.tab;
 
-  function showTab(name, redraw = true) {
-    const isRoute = name === "route";
-    $("#tab-route").hidden = !isRoute; $("#tab-schedule").hidden = isRoute;
-    $("#tab-btn-route").setAttribute("aria-selected", String(isRoute));
-    $("#tab-btn-schedule").setAttribute("aria-selected", String(!isRoute));
-    document.body.dataset.tab = name;
-    if (redraw) rerender();
-  }
-  function openPanel(tab, redraw = true) {
-    if (tab && tab !== panelTab()) showTab(tab, false);
+  function openPanel(redraw = true) {
+    expandStatus(false);
     panel.dataset.open = "true";
     appEl.dataset.panel = "open";
     if (phone.matches && !panel.dataset.sheet) panel.dataset.sheet = "half";
     layoutInsets();
     if (redraw) rerender();
   }
-  function closePanel() {
+  function closePanel(redraw = true) {
     if (!panelOpen()) return;
     panel.dataset.open = "false";
     appEl.dataset.panel = "closed";
     delete panel.dataset.sheet;
-    const showing = panelTab() === "schedule";
-    showTab("route", false);                               // the map goes back to the current route, if any
     layoutInsets();
-    if (showing) { if (state.lastResult) map.showRoutes([state.lastResult]); else map.clearRoute(); }
-    else map.refit();
+    if (redraw) { if (state.lastResult) map.showRoutes([state.lastResult]); else map.clearRoute(); }   // back to the current route
   }
-  $("#panel-close").onclick = closePanel;
-  $("#tab-btn-route").onclick = () => showTab("route");
-  $("#tab-btn-schedule").onclick = () => showTab("schedule");
-  $("#classes-btn").onclick = () => panelOpen() && panelTab() === "schedule" ? closePanel() : openPanel("schedule");
+  $("#panel-close").onclick = () => closePanel();
+  $("#classes-btn").onclick = () => panelOpen() ? closePanel() : openPanel();
   grab.onclick = () => { panel.dataset.sheet = panel.dataset.sheet === "full" ? "half" : "full"; layoutInsets(); };
   // drag the handle down to close the sheet, up to make it full height
   {
@@ -415,6 +414,12 @@
     const card = $("#route-form").getBoundingClientRect(), bar = $("#statusbar").getBoundingClientRect();
     appEl.style.setProperty("--sb-h", Math.round(mapBox.bottom - bar.top) + "px");   // the phone sheet sits on top of the status bar
     const insets = { top: Math.max(0, card.bottom - mapBox.top) + 8, bottom: Math.max(0, mapBox.bottom - bar.top) + 8, left: 0, right: 0 };
+    // on a wide screen the search card only covers the top-left corner: treat it as covering the left edge
+    // instead of the top, whichever leaves the bigger area for the route
+    if (!phone.matches && card.height) {
+      const asLeft = Math.max(0, card.right - mapBox.left) + 8;
+      if ((mapBox.width - asLeft) * (mapBox.height - insets.bottom) > mapBox.width * (mapBox.height - insets.top - insets.bottom)) { insets.left = asLeft; insets.top = 8; }
+    }
     if (panelOpen()) {
       if (phone.matches) insets.bottom = Math.max(insets.bottom, mapBox.bottom - panelTopIfOpen() + 8);
       else insets.right = panel.getBoundingClientRect().width;
@@ -441,6 +446,23 @@
   // ------------------------------------------------------------------ status bar (always on screen)
   const sb = { el: $("#statusbar"), icon: $("#sb-icon"), title: $("#sb-title"), sub: $("#sb-sub"), action: $("#sb-action") };
   let sbAction = null, sbMain = null;
+  const sbExpand = $("#sb-expand");
+  const statusExpanded = () => sb.el.dataset.expanded === "true";
+  // the status bar grows upward to show the full path; the map refits into what is left
+  function expandStatus(on) {
+    on = !!on && !!state.lastResult;
+    if (on === statusExpanded()) return;
+    sb.el.dataset.expanded = String(on);
+    appEl.dataset.routeOpen = String(on);
+    for (const b of [sbExpand, $("#sb-main")]) b.setAttribute("aria-expanded", String(on));
+    sbExpand.setAttribute("aria-label", on ? "Hide the full route" : "Show the full route");
+    if (on && panelOpen()) closePanel();
+    // refit now, and again once the status bar has finished growing or shrinking
+    requestAnimationFrame(() => { layoutInsets(); map.refit(); });
+    setTimeout(() => { layoutInsets(); map.refit(); }, 380);
+    updateStatus();
+  }
+  sbExpand.onclick = () => expandStatus(!statusExpanded());
   function setStatus({ kind, icon, title, sub, action, main }) {
     sb.el.dataset.kind = kind;
     sb.icon.textContent = icon;
@@ -449,10 +471,11 @@
     sbAction = action || null;
     sb.action.hidden = !action;
     if (action) sb.action.textContent = action.label;
+    sbExpand.hidden = !state.lastResult;                 // the chevron opens the full path
     sbMain = main || null;
   }
   sb.action.onclick = () => sbAction && sbAction.run();
-  $("#sb-main").onclick = () => sbMain ? sbMain() : (panelOpen() ? closePanel() : startIn.focus());
+  $("#sb-main").onclick = () => sbMain ? sbMain() : (panelOpen() ? closePanel() : startIn.focus());   // with a route: show or hide the full path
 
   const todayCode = d => ["Su", "M", "T", "W", "Th", "F", "Sa"][d.getDay()];
   const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -464,7 +487,26 @@
     if (i < 0) return null;
     return { m: list[i], prev: list[i - 1] || null, now, inClass: list[i].start <= now };
   }
-  const openSteps = () => openPanel("route");
+  const openSteps = () => expandStatus(!statusExpanded());
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  // The next thing to do on a route, for the status bar: e.g. "MC → QNC bridge" / "3rd floor → 2nd floor".
+  // left: metres still to go on this leg, when your location is known
+  function nextStep(r, i, left) {
+    const leg = r.legs[i];
+    const climb = r.climbs.find(c => c.code === leg.from && (i > 0 || c.from != null));
+    const stairs = climb ? `${climb.to > climb.from ? "Up" : "Down"} to the ${floorName(climb.to)} in ${leg.from}` : "";
+    const dist = left != null ? `${fmtM(left)} left` : fmtM(leg.kind === "outdoor" ? leg.walk : leg.len);
+    let title, sub;
+    if (leg.kind === "outdoor") {
+      title = `Walk outside: ${leg.from} → ${leg.to}`;
+      sub = dist;
+    } else {
+      const known = leg.fromFloor != null && leg.toFloor != null;
+      title = `${leg.from} → ${leg.to} ${known && Math.max(leg.fromFloor, leg.toFloor) >= 2 ? "bridge" : "tunnel"}`;
+      sub = known ? `${cap(floorName(leg.fromFloor))} → ${floorName(leg.toFloor)}${left != null ? " · " + dist : ""}` : dist;
+    }
+    return { title, sub: stairs ? `${stairs} · ${sub}` : sub };
+  }
   function routeHere(from, to) { startIn.value = from; endIn.value = to; validate(); findRoute(from, to); }
 
   function updateStatus() {
@@ -473,18 +515,16 @@
     const where = loc ? L.whereAmI(data, graph, loc.xy) : null;
     const offCampus = loc && Math.hypot(loc.xy[0] - campusCentre[0], loc.xy[1] - campusCentre[1]) > L.ON_CAMPUS_M;
     if (r && loc && !offCampus) {
-      const g = L.guidance(r, L.progress(r, loc.xy, loc.acc), nameOf, floorName);
-      return setStatus({ kind: g.kind, icon: g.kind === "arrived" ? "✅" : g.kind === "off" ? "⚠️" : "🧭", title: g.title, sub: g.sub + acc, main: openSteps,
+      const prog = L.progress(r, loc.xy, loc.acc), g = L.guidance(r, prog, nameOf, floorName);
+      const s = g.kind === "step" ? nextStep(r, prog.legIndex, prog.legLeft) : g;
+      return setStatus({ kind: g.kind, icon: g.kind === "arrived" ? "✅" : g.kind === "off" ? "⚠️" : "🧭", title: s.title, sub: s.sub + acc, main: openSteps,
         action: g.kind === "off" && where ? { label: `Reroute from ${where.code}`, run: () => routeHere(where.code, r.end) }
-          : g.kind === "arrived" ? { label: "Done", run: () => clearRoute() } : { label: "Steps", run: openSteps } });
+          : g.kind === "arrived" ? { label: "Done", run: () => clearRoute() } : null });
     }
     if (r) {
-      const first = r.legs[0];
-      const firstStep = !first ? "" : first.kind === "outdoor" ? `Start: walk outside to ${first.to}` : `Start: tunnel to ${first.to}`;
-      return setStatus({ kind: "route", icon: "🚶", title: `${r.minutes} min to ${r.end}`,
-        sub: [r.outdoorDistance ? fmtM(r.outdoorDistance) + " outside" : "All indoors", firstStep,
-          r.floorsClimbed ? `${r.floorsClimbed} floor${r.floorsClimbed === 1 ? "" : "s"} of stairs` : ""].filter(Boolean).join(" · "),
-        main: openSteps, action: { label: "Steps", run: openSteps } });
+      // only the next thing to do; the full path is one tap away
+      const s = r.legs.length ? nextStep(r, 0) : { title: `You're at ${r.end}`, sub: nameOf(r.end) };
+      return setStatus({ kind: "route", icon: r.legs[0] && r.legs[0].kind === "outdoor" ? "🚶" : "🚇", title: s.title, sub: s.sub, main: openSteps });
     }
     if (state.locError && !loc) return setStatus({ kind: "error", icon: "📍", title: watchId != null ? "Finding you…" : "Couldn't get your location", sub: state.locError });
     const nc = nextClass();
@@ -497,7 +537,7 @@
         if (w) { sub = `${w.minutes} min walk from ${from} · leave by ${S.formatTime(Math.max(prev ? prev.end : 0, m.start - w.minutes - 1))}`; action = { label: "Route there", run: () => routeHere(from, m.building) }; }
       }
       return setStatus({ kind: "class", icon: "📚", title: inClass ? `${m.course} now, until ${S.formatTime(m.end)}` : `${m.course} in ${countdown(m.start - now)} · ${m.building || "room TBA"}`,
-        sub, action, main: () => openPanel("schedule") });
+        sub, action, main: () => openPanel() });
     }
     if (loc) {
       if (offCampus) return setStatus({ kind: "here", icon: "📍", title: "You're off campus", sub: "Your location shows on the map near UW" + acc });
@@ -566,7 +606,7 @@
     if (e.key === "Escape") {
       if (!pop.hidden) { pop.hidden = true; chip.setAttribute("aria-expanded", "false"); chip.focus(); return; }
       if (typing) { document.activeElement.blur(); return; }
-      if (panelOpen()) closePanel(); else if (state.lastRoute) clearRoute();
+      if (statusExpanded()) expandStatus(false); else if (panelOpen()) closePanel(); else if (state.lastRoute) clearRoute();
     } else if (e.key === "/" && !typing && !document.body.classList.contains("legacy")) {
       e.preventDefault(); startIn.focus();
     }
@@ -578,10 +618,9 @@
   }
 
   // ------------------------------------------------------------------ start
-  document.body.dataset.tab = "route";
   appEl.dataset.panel = "closed";
   const qMode = query.get("mode");
-  if (R.MODES[qMode]) { state.mode = qMode; document.querySelector(`input[name="mode"][value="${qMode}"]`).checked = true; }
+  setMode(R.MODES[qMode] ? qMode : "weather", false);
   const qc = W.fromQuery(location.search);
   if (qc.weather) { state.override.weather = qc.weather; $("#wx-weather").value = qc.weather; }
   if (qc.time) { state.override.time = qc.time; $("#wx-time").value = qc.time; }
@@ -595,7 +634,7 @@
   if (query.get("from")) startIn.value = query.get("from").toUpperCase();
   if (query.get("to")) endIn.value = query.get("to").toUpperCase();
   const { a, b } = validate();
-  if (query.get("tab") === "schedule") openPanel("schedule");
+  if (query.get("tab") === "schedule") openPanel();
   else if (a && b && a !== b) findRoute(a, b);
   updateStatus();
 
@@ -605,6 +644,6 @@
     setConditions: c => { if (c.weather) state.override.weather = c.weather; if (c.time) state.override.time = c.time; $("#wx-weather").value = state.override.weather; $("#wx-time").value = state.override.time; applyOverride(); },
     getConditions: () => ({ ...state.conditions }),
     route: (x, y) => R.route(graph, x, y, currentModel()),
-    loadSchedule, showTab, openPanel, closePanel, setLegacy, updateStatus, startLocating, stopLocating
+    loadSchedule, openPanel, closePanel, expandStatus, setMode, setLegacy, updateStatus, startLocating, stopLocating
   };
 })();

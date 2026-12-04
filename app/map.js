@@ -15,10 +15,9 @@
   // how far a finger or mouse may wander and still count as a tap, not a pan (touch screens jitter more)
   const TAP_SLOP = { touch: 10, pen: 6, mouse: 4 };
 
-  // opts: { onPick(code), floorShort(f), animate }
+  // opts: { onPick(code), animate }
   function createMap(svg, data, graph, opts) {
     const onPick = opts.onPick || (() => {});
-    const floorShort = opts.floorShort || (f => String(f));
     const codes = graph.codes, placeCodes = graph.placeCodes || [];
     const at = c => graph.pos(c);
     const xs = codes.map(c => at(c)[0]), ys = codes.map(c => at(c)[1]);
@@ -31,7 +30,7 @@
     const world = el("g", { class: "world" }, svg);
     const L = name => el("g", { class: "layer-" + name }, world);
     const lyr = { ground: L("ground"), roads: L("roads"), paths: L("paths"), rail: L("rail"), buildings: L("buildings"),
-      links: L("links"), tags: L("tags"), route: L("route"), me: L("me"), stops: L("stops"), nodes: L("nodes"), labels: L("labels") };
+      links: L("links"), route: L("route"), me: L("me"), stops: L("stops"), nodes: L("nodes"), labels: L("labels") };
 
     el("rect", { x: home.x - 4000, y: home.y - 4000, width: home.w + 8000, height: home.h + 8000, class: "ground" }, lyr.ground);
 
@@ -59,14 +58,7 @@
       const cls = ["link", e.kind === "tunnel" ? "link-tunnel" : "link-outdoor", e.closed ? "link-closed" : ""].join(" ");
       const p = el("path", { d: d(e.pts), class: cls, "data-a": e.a, "data-b": e.b, pathLength: 1 }, lyr.links);
       linkEls.push(p);
-      // floor tags on bridges and tunnels whose floors are known, e.g. "3 · 2" on MC-QNC
-      if (e.kind === "tunnel" && e.floors && e.floors[e.a] != null && e.floors[e.b] != null) {
-        const [x0, y0] = at(e.a), [x1, y1] = at(e.b);
-        const g = el("g", { class: "floor-tag", "data-x": (x0 + x1) / 2, "data-y": (y0 + y1) / 2 }, lyr.tags);
-        el("rect", { x: -17, y: -8, width: 34, height: 16, rx: 8 }, g);
-        el("text", { y: 3.5, "text-anchor": "middle" }, g, `${floorShort(e.floors[e.a])}·${floorShort(e.floors[e.b])}`);
-        el("title", {}, g, `${e.a} floor ${floorShort(e.floors[e.a])} to ${e.b} floor ${floorShort(e.floors[e.b])}`);
-      }
+      // floors are not drawn on the map: the directions and the status bar name them when they matter
     }
 
     // transit stops you can route to
@@ -143,7 +135,6 @@
         nodeEls[c].querySelector(".hit").setAttribute("r", (coarse ? 22 : 11) * u);
       }
       for (const g of lyr.stops.children) scaleAt(g, coarse ? u * 1.25 : u);
-      for (const g of lyr.tags.children) scaleAt(g, u);
       for (const m of lyr.route.querySelectorAll(".route-marker")) scaleAt(m, u);
       for (const m of lyr.me.querySelectorAll(".me-dot")) scaleAt(m, u);
       placeLabels(u);
@@ -280,7 +271,7 @@
         }
       });
       for (const c of options.stops || []) if (at(c)) pts.push(at(c));
-      if (pts.length) { svg.classList.add("has-route"); fit(boundsOf(pts)); }
+      if (pts.length) { routeShown = true; svg.classList.add("has-route"); fit(boundsOf(pts)); }
     }
 
     // ---- where you are ----
@@ -294,7 +285,10 @@
       el("circle", { r: 7, class: "me-core" }, g);
     }
 
-    // ---- boot-up: grow the network from the middle of campus outwards ----
+    // ---- boot-up: grow the network from the middle of campus outwards on a blank map, then fade the map in ----
+    const BOOT_STEP_MS = 110;                          // per ring of buildings
+    const BOOT_BACKGROUND_MS = 900;                    // fade-in of roads, paths, buildings and stops
+    const BOOT_BACKGROUND_START = 0.65;                // the fade starts this far through drawing the network
     function boot() {
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (opts.animate === false || reduce) return Promise.resolve();
@@ -312,8 +306,9 @@
       }
       const rest = codes.filter(c => layer[c] === undefined).sort((a, b) => Math.hypot(at(a)[0] - cx, at(a)[1] - cy) - Math.hypot(at(b)[0] - cx, at(b)[1] - cy));
       rest.forEach((c, i) => { layer[c] = depth + i; });
-      const STEP = 110;                                // ms per ring
+      const STEP = BOOT_STEP_MS;
       svg.classList.add("booting");
+      svg.style.setProperty("--bg-fade-ms", BOOT_BACKGROUND_MS + "ms");
       const show = (els, ms) => setTimeout(() => els.forEach(e => e.classList.add("grown")), ms);
       for (const c of codes) show(allEls(c), layer[c] * STEP);
       for (const p of linkEls) {
@@ -321,13 +316,19 @@
         p.style.setProperty("--grow-ms", STEP * 1.6 + "ms");
         show([p], Math.min(la, lb) * STEP + 40);
       }
-      const end = (Math.max(...Object.values(layer)) + 2) * STEP;
-      show([...lyr.stops.children, ...lyr.tags.children], end - STEP);
-      return new Promise(done => setTimeout(() => { svg.classList.remove("booting"); svg.classList.add("booted"); done(); }, end + 250));
+      // as the network finishes drawing, the map underneath fades in
+      const graphDone = (Math.max(...Object.values(layer)) + 1) * STEP + STEP * 1.6;
+      const fadeStart = Math.round(graphDone * BOOT_BACKGROUND_START);
+      setTimeout(() => svg.classList.add("bg-in"), fadeStart);
+      show([...lyr.stops.children], fadeStart);
+      return new Promise(done => setTimeout(() => {
+        svg.classList.remove("booting", "bg-in"); svg.classList.add("booted"); done();
+      }, Math.max(graphDone, fadeStart + BOOT_BACKGROUND_MS) + 100));
     }
 
     apply();
-    requestAnimationFrame(() => fit(null, false));
+    let routeShown = false;                            // a route drawn before the first frame keeps its own view
+    requestAnimationFrame(() => { if (!routeShown) fit(null, false); });
     const booted = boot();
     return {
       showRoutes, clearRoute, showMe, booted,

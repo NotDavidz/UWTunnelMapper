@@ -139,7 +139,28 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .search-field input { flex: 1; min-width: 0; border: 0; background: none; padding: 9px 4px; font-size: 16px; font-weight: 600; text-transform: uppercase; outline: none; }
 .search-field input::placeholder { text-transform: none; font-weight: 400; color: var(--muted); }
 .field-clear { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px 10px; cursor: pointer; }
-.search-card .icon-btn { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); cursor: pointer; box-shadow: var(--shadow); }
+.search-side { position: absolute; right: 9px; top: 11px; display: grid; gap: 10px; }
+.search-card .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); cursor: pointer; box-shadow: var(--shadow); color: var(--ink); }
+.search-card #clear-both { font-size: 13px; color: var(--muted); }
+.search-card .icon-btn:hover { border-color: var(--gold); }
+
+/* route preference: one pill you drag (or tap) between three stops */
+.mode-slider { position: relative; margin: 2px -44px 0 0; height: 34px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); --pos: .5; }
+.mode-slider::before {
+  content: ""; position: absolute; top: 3px; bottom: 3px; width: calc((100% - 6px) / 3);
+  left: calc(3px + var(--pos) * (100% - 6px) * 2 / 3);
+  background: var(--surface); border-radius: 8px; box-shadow: var(--shadow);
+  transition: left .28s cubic-bezier(.3, 1.3, .5, 1);
+}
+.mode-labels { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); pointer-events: none; }
+.mode-labels button { position: relative; border: 0; background: none; font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 0 2px; white-space: nowrap; }
+.mode-labels button.on { color: var(--ink); }
+.mode-slider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: grab; z-index: 2; -webkit-appearance: none; appearance: none; touch-action: none; }
+.mode-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 90px; height: 34px; }
+.mode-slider input::-moz-range-thumb { width: 90px; height: 34px; border: 0; }
+.mode-slider input:active { cursor: grabbing; }
+.mode-slider:focus-within { outline: 2px solid var(--outdoor); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .mode-slider::before { transition: none; } }
 .search-card .field-msg { margin: 0 4px; font-size: 12.5px; color: var(--bad); min-height: 0; }
 .search-card .field-msg:empty, .search-card .field-msg[hidden] { display: none; }
 
@@ -154,6 +175,7 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .panel[data-open="true"] { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2, .9, .3, 1), visibility 0s, background-color .6s ease; }
 .panel-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-end; gap: 4px; margin: 0 -18px 14px; padding: 8px 10px 0 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .panel-head .tabs { flex: 1; display: flex; gap: 4px; margin: 0; padding: 0; border: 0; position: static; }
+.panel-title { flex: 1; margin: 0; padding: 14px 0 12px; font-size: 16px; }
 .panel-close { align-self: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font-size: 20px; line-height: 1; }
 .sheet-grab { display: none; }
 #app[data-panel="open"] .map-controls { right: calc(380px + 12px); }
@@ -161,11 +183,19 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 /* ------------------------------------------------------------------ status bar: always on screen, says what to do next */
 .statusbar {
   position: absolute; z-index: 9; left: 50%; bottom: max(14px, var(--safe-bottom)); transform: translateX(-50%);
-  width: min(620px, calc(100% - 28px)); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 8px;
+  width: min(620px, calc(100% - 28px)); display: flex; flex-direction: column; padding: 6px 6px 6px 8px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 6px 24px rgba(16, 24, 40, .16);
   transition: left .32s cubic-bezier(.2, .9, .3, 1), background-color .6s ease;
 }
 #app[data-panel="open"] .statusbar { left: calc((100% - 380px) / 2); width: min(620px, calc(100% - 380px - 28px)); }
+.sb-row { display: flex; align-items: center; gap: 8px; }
+.sb-details { max-height: 0; overflow: hidden; visibility: hidden; transition: max-height .35s cubic-bezier(.2, .9, .3, 1), visibility 0s .35s; }
+.statusbar[data-expanded="true"] .sb-details { max-height: min(60vh, 540px); overflow-y: auto; overscroll-behavior: contain; visibility: visible; transition: max-height .35s cubic-bezier(.2, .9, .3, 1), visibility 0s; }
+.sb-details .card { margin: 4px 2px 8px; }
+.sb-details .route-card { border: 0; background: none; padding: 6px 8px 2px; }
+.sb-expand { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.sb-expand svg { transition: transform .25s ease; }
+.statusbar[data-expanded="true"] .sb-expand svg { transform: rotate(180deg); }
 .sb-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 4px; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
 .sb-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--surface-2); font-size: 18px; }
 .statusbar[data-kind="route"] .sb-icon, .statusbar[data-kind="step"] .sb-icon { background: color-mix(in srgb, var(--gold) 30%, transparent); }
@@ -193,23 +223,23 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .stop.is-end rect { fill: var(--bad); stroke: var(--bad); } .stop.is-end text { fill: #fff; }
 #map.has-route .stop:not(.on-route) { opacity: .3; }
 #map.has-route .stop.on-route { opacity: 1; }
-.floor-tag rect { fill: var(--surface); stroke: var(--map-link); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.floor-tag text { font-size: 8.5px; font-weight: 800; fill: var(--ink); }
-#map.has-route .floor-tag { opacity: .35; }
 .me-accuracy { fill: color-mix(in srgb, var(--outdoor) 14%, transparent); stroke: color-mix(in srgb, var(--outdoor) 45%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .me-halo { fill: color-mix(in srgb, var(--outdoor) 25%, transparent); animation: me-pulse 2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
 .me-core { fill: var(--outdoor); stroke: #fff; stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
 @keyframes me-pulse { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
 
 /* ------------------------------------------------------------------ boot-up: the network grows out from the middle of campus */
-#map.booting .node, #map.booting .node-label, #map.booting .stop, #map.booting .floor-tag { opacity: 0; transition: opacity .35s ease; }
-#map.booting .node .dot { transform: scale(.2); transform-box: fill-box; transform-origin: center; transition: transform .4s cubic-bezier(.2, 1.4, .4, 1); }
-#map.booting .node.grown, #map.booting .node-label.grown, #map.booting .stop.grown, #map.booting .floor-tag.grown { opacity: 1; }
-#map.booting .node.grown .dot { transform: none; }
+#map.booting .node, #map.booting .node-label, #map.booting .stop { opacity: 0; }
+#map.booting .node .dot { transform: scale(.2); transform-box: fill-box; transform-origin: center; }
+#map.booting .node.grown, #map.booting .node-label.grown, #map.booting .stop.grown { opacity: 1; transition: opacity .35s ease; }
+/* the map underneath stays blank while the network grows, then fades in */
+#map.booting :is(.layer-roads, .layer-paths, .layer-rail, .layer-buildings) { opacity: 0; }
+#map.booting.bg-in :is(.layer-roads, .layer-paths, .layer-rail, .layer-buildings) { opacity: 1; transition: opacity var(--bg-fade-ms, 900ms) ease; }
+#map.booting .node.grown .dot { transform: none; transition: transform .4s cubic-bezier(.2, 1.4, .4, 1); }
 #map.booting .link-tunnel:not(.link-closed) { stroke-dasharray: 1; stroke-dashoffset: 1; }
 #map.booting .link-tunnel.grown:not(.link-closed) { stroke-dashoffset: 0; transition: stroke-dashoffset var(--grow-ms, 180ms) ease-out; }
-#map.booting .link-outdoor, #map.booting .link-closed { opacity: 0; transition: opacity .4s ease; }
-#map.booting .link-outdoor.grown, #map.booting .link-closed.grown { opacity: .9; }
+#map.booting .link-outdoor, #map.booting .link-closed { opacity: 0; }
+#map.booting .link-outdoor.grown, #map.booting .link-closed.grown { opacity: .9; transition: opacity .4s ease; }
 
 /* ------------------------------------------------------------------ map styling */
 .ground { fill: var(--map-ground); }
@@ -439,7 +469,10 @@ body.legacy .wx-chip { display: none; }
     border-radius: 18px 18px 0 0; border-width: 1px 0 0; padding: 8px calc(10px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(10px + var(--safe-left));
   }
   .sb-action { padding: 11px 14px; }
-  .sb-locate { width: 46px; height: 46px; }
+  .sb-locate, .sb-expand { width: 46px; height: 46px; }
+  .statusbar[data-expanded="true"] .sb-details { max-height: 42dvh; }
+  #app[data-route-open="true"] .search-card { display: none; }      /* the full path needs the room; the bar names the route */
+  .mode-labels button { font-size: 13px; }
 
   /* the panel becomes a sheet that rises above the status bar when asked for */
   .panel {
